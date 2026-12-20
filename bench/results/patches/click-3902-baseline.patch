@@ -1,0 +1,3057 @@
+--- a/_exp.py
++++ b/_exp.py
+@@ -0,0 +1,54 @@
++import click
++from click._textwrap import TextWrapper
++from click._compat import strip_ansi
++
++ARGS = (
++    "--enable-verbose-logging --output-file-path --max-retry-count "
++    "--disable-cache-mode --config-file-location --user-auth-token "
++    "--auto-update-interval --force-overwrite-existing "
++    "--network-timeout-seconds --debug-trace-enabled"
++)
++
++
++def show(label, width=65, text=ARGS, initial_indent="Usage: program ",
++         subsequent_indent=None, **kw):
++    if subsequent_indent is None:
++        subsequent_indent = " " * len(initial_indent)
++    w = TextWrapper(
++        width,
++        initial_indent=initial_indent,
++        subsequent_indent=subsequent_indent,
++        replace_whitespace=False,
++        **kw,
++    )
++    print("=== " + label)
++    print(w.fill(text))
++    print()
++
++
++show("A: default")
++show("B: break_on_hyphens=False", break_on_hyphens=False)
++show("C: no hyphen + no long break", break_on_hyphens=False, break_long_words=False)
++
++show("D: long word, default", width=20, text="--a-very-long-option-name",
++     initial_indent="Usage: cli ", subsequent_indent=" " * 11)
++show("E: long word, no hyphen", width=20, text="--a-very-long-option-name",
++     initial_indent="Usage: cli ", subsequent_indent=" " * 11,
++     break_on_hyphens=False)
++show("F: long word, no hyphen no long break", width=20,
++     text="--a-very-long-option-name", initial_indent="Usage: cli ",
++     subsequent_indent=" " * 11, break_on_hyphens=False, break_long_words=False)
++
++show("G: indent>width, no hyphen", width=5, text="hello world foo",
++     initial_indent=" " * 10, subsequent_indent=" " * 10,
++     break_on_hyphens=False)
++show("H: indent>width, no hyphen no long break", width=5, text="hello world foo",
++     initial_indent=" " * 10, subsequent_indent=" " * 10,
++     break_on_hyphens=False, break_long_words=False)
++
++styled = "\x1b[31m--max-retry-count\x1b[0m \x1b[31m--disable-cache-mode\x1b[0m"
++for kw in ({}, {"break_on_hyphens": False}):
++    w = TextWrapper(20, replace_whitespace=False, **kw)
++    print("styled", kw, [strip_ansi(x) for x in w.wrap(styled)])
++    w2 = TextWrapper(20, replace_whitespace=False, **kw)
++    print("plain ", kw, w2.wrap(strip_ansi(styled)))
+--- a/_pr.diff
++++ b/_pr.diff
+@@ -0,0 +1,491 @@
++diff --git a/CHANGES.md b/CHANGES.md
++index 3e10f5817..904f36877 100644
++--- a/CHANGES.md
+++++ b/CHANGES.md
++@@ -25,6 +25,8 @@ Unreleased
++ - {meth}`CliRunner.invoke` accepts a new `context_settings` argument, to allow
++   passing settings to the {class}`Context` of the command which cannot be given as extra
++   keyword arguments like `color`. {issue}`2110` {pr}`3896`
+++- Help pages no longer break a line within a hyphenated word, like an option
+++  name, or within a long word. {issue}`3362` {pr}`3902`
++ 
++ ## Version 8.5.1
++ 
++diff --git a/docs/documentation.md b/docs/documentation.md
++index a4eab9995..7fdb5b657 100644
++--- a/docs/documentation.md
+++++ b/docs/documentation.md
++@@ -233,6 +233,14 @@ Click's default wrapping ignores single new lines and rewraps the text based on
++     invoke(cli, args=['--help'])
++ ```
++ 
+++To change the rendering maximum width, pass `max_content_width` when calling the command.
+++
+++```python
+++cli(max_content_width=120)
+++```
+++
+++To avoid ambiguity, line breaks are not added within hyphenated words (such as parameter names) or long words. This might cause a line to be longer than the max width, in which case it may be wrapped by the terminal.
+++
++ ## Escaping Click's Wrapping
++ 
++ Sometimes Click's wrapping can be a problem, such as when showing code examples where new lines are significant. This behavior can be escaped on a per-paragraph basis by adding a line with only `\b` . The `\b` is removed from the rendered help text.
++@@ -261,12 +269,6 @@ Example:
++     invoke(cli, args=['--help'])
++ ```
++ 
++-To change the rendering maximum width, pass `max_content_width` when calling the command.
++-
++-```bash
++-cli(max_content_width=120)
++-```
++-
++ ## Truncating Help Texts
++ 
++ Click gets {class}`Command` help text from the docstring. If you do not want to include part of the docstring, add the `\f` escape marker to have Click truncate the help text after the marker.
++diff --git a/src/click/_textwrap.py b/src/click/_textwrap.py
++index 82840f2df..2f067c1fc 100644
++--- a/src/click/_textwrap.py
+++++ b/src/click/_textwrap.py
++@@ -4,72 +4,28 @@
++ import textwrap
++ from contextlib import contextmanager
++ 
++-from ._compat import _ansi_re
++ from ._compat import term_len
++ 
++ 
++-def _truncate_visible(text: str, n: int) -> str:
++-    """Return the longest prefix of ``text`` containing at most ``n`` visible
++-    characters.
++-
++-    ANSI escape sequences inside the prefix are kept intact and do not count
++-    toward the visible width. A cut is never placed inside an escape sequence.
++-    """
++-    if n <= 0:
++-        return ""
++-
++-    visible = 0
++-    i = 0
++-    cut = 0
++-    end = len(text)
++-    while i < end:
++-        m = _ansi_re.match(text, i)
++-        if m is not None:
++-            i = m.end()
++-            continue
++-        visible += 1
++-        i += 1
++-        cut = i
++-        if visible >= n:
++-            break
++-    return text[:cut]
++-
++-
++ class TextWrapper(textwrap.TextWrapper):
++     """``textwrap.TextWrapper`` variant that measures widths by visible
++     character count.
++ 
++-    ANSI escape sequences embedded in chunks, indents, or the placeholder are
++-    excluded from the width budget. Without this, styled help text (a styled
++-    ``Usage:`` prefix, a colorized option name, ...) would be wrapped earlier
++-    than its visible length warrants and tokens would split mid-word.
+++    ANSI escape sequences embedded in chunks or indents are excluded from the
+++    width budget. Without this, styled help text (a styled ``Usage:`` prefix,
+++    a colorized option name, ...) would be wrapped earlier than its visible
+++    length warrants.
++     """
++ 
++-    def _handle_long_word(
++-        self,
++-        reversed_chunks: list[str],
++-        cur_line: list[str],
++-        cur_len: int,
++-        width: int,
++-    ) -> None:
++-        space_left = max(width - cur_len, 1)
++-
++-        if self.break_long_words:
++-            last = reversed_chunks[-1]
++-            cut = _truncate_visible(last, space_left)
++-            res = last[len(cut) :]
++-            cur_line.append(cut)
++-            reversed_chunks[-1] = res
++-        elif not cur_line:
++-            cur_line.append(reversed_chunks.pop())
++-
++     def _wrap_chunks(self, chunks: list[str]) -> list[str]:
++         """Wrap chunks counting widths in visible characters.
++ 
++         Mirrors the algorithm of :meth:`textwrap.TextWrapper._wrap_chunks`
++         with every width measurement routed through
++         :func:`click._compat.term_len` instead of :func:`len`, so ANSI escape
++-        bytes in chunks, indents, or the placeholder do not inflate the count.
+++        bytes in chunks or indents do not inflate the count. ``max_lines`` is
+++        not supported, because :func:`~click.formatting.wrap_text` never sets
+++        it.
++ 
++         .. seealso::
++             :class:`textwrap.TextWrapper` in the Python standard library documentation:
++@@ -81,13 +37,6 @@ def _wrap_chunks(self, chunks: list[str]) -> list[str]:
++         lines: list[str] = []
++         if self.width <= 0:
++             raise ValueError(f"invalid width {self.width!r} (must be > 0)")
++-        if self.max_lines is not None:
++-            if self.max_lines > 1:
++-                indent = self.subsequent_indent
++-            else:
++-                indent = self.initial_indent
++-            if term_len(indent) + term_len(self.placeholder.lstrip()) > self.width:
++-                raise ValueError("placeholder too large for max width")
++ 
++         chunks.reverse()
++ 
++@@ -117,47 +66,12 @@ def _wrap_chunks(self, chunks: list[str]) -> list[str]:
++ 
++             if chunks and term_len(chunks[-1]) > width:
++                 self._handle_long_word(chunks, cur_line, cur_len, width)
++-                cur_len = sum(map(term_len, cur_line))
++ 
++             if self.drop_whitespace and cur_line and cur_line[-1].strip() == "":
++-                cur_len -= term_len(cur_line[-1])
++                 del cur_line[-1]
++ 
++             if cur_line:
++-                if (
++-                    self.max_lines is None
++-                    or len(lines) + 1 < self.max_lines
++-                    or (
++-                        not chunks
++-                        or self.drop_whitespace
++-                        and len(chunks) == 1
++-                        and not chunks[0].strip()
++-                    )
++-                    and cur_len <= width
++-                ):
++-                    lines.append(indent + "".join(cur_line))
++-                else:
++-                    while cur_line:
++-                        if (
++-                            cur_line[-1].strip()
++-                            and cur_len + term_len(self.placeholder) <= width
++-                        ):
++-                            cur_line.append(self.placeholder)
++-                            lines.append(indent + "".join(cur_line))
++-                            break
++-                        cur_len -= term_len(cur_line[-1])
++-                        del cur_line[-1]
++-                    else:
++-                        if lines:
++-                            prev_line = lines[-1].rstrip()
++-                            if (
++-                                term_len(prev_line) + term_len(self.placeholder)
++-                                <= self.width
++-                            ):
++-                                lines[-1] = prev_line + self.placeholder
++-                                break
++-                        lines.append(indent + self.placeholder.lstrip())
++-                    break
+++                lines.append(indent + "".join(cur_line))
++ 
++         return lines
++ 
++diff --git a/src/click/formatting.py b/src/click/formatting.py
++index c4aa2de57..b9f86b798 100644
++--- a/src/click/formatting.py
+++++ b/src/click/formatting.py
++@@ -45,7 +45,8 @@ def wrap_text(
++     no rewrapping should happen in that block.
++ 
++     :param text: the text that should be rewrapped.
++-    :param width: the maximum width for the text.
+++    :param width: the maximum width for the text. A word wider than that is not cut, and
+++                  goes on a line of its own.
++     :param initial_indent: the initial indent that should be placed on the
++                            first line as a string.
++     :param subsequent_indent: the indent string that should be placed on
++@@ -53,6 +54,10 @@ def wrap_text(
++     :param preserve_paragraphs: if this flag is set then the wrapping will
++                                 intelligently handle paragraphs.
++ 
+++    .. versionchanged:: 8.6.0
+++        Lines no longer break within a hyphenated word or a long word. A word
+++        wider than ``width`` goes on a line of its own.
+++
++     .. versionchanged:: 8.4.0
++         Width is measured in visible characters. ANSI escape sequences in
++         ``text``, ``initial_indent``, or ``subsequent_indent`` no longer
++@@ -62,11 +67,15 @@ def wrap_text(
++     from ._textwrap import TextWrapper
++ 
++     text = text.expandtabs()
+++    # Lines break between words only. A break after a hyphen or inside a long
+++    # word would show one term, like an option name, as two.
++     wrapper = TextWrapper(
++         width,
++         initial_indent=initial_indent,
++         subsequent_indent=subsequent_indent,
++         replace_whitespace=False,
+++        break_on_hyphens=False,
+++        break_long_words=False,
++     )
++     if not preserve_paragraphs:
++         return wrapper.fill(text)
++diff --git a/tests/test_compat.py b/tests/test_compat.py
++index cd7433268..64859c9ac 100644
++--- a/tests/test_compat.py
+++++ b/tests/test_compat.py
++@@ -9,7 +9,6 @@
++ from click._compat import _ansi_re
++ from click._compat import strip_ansi
++ from click._compat import term_len
++-from click._textwrap import _truncate_visible
++ 
++ ESC = "\033"
++ 
++@@ -246,25 +245,3 @@ def test_ansi_re_matches_whole_sequence(seq):
++     assert m is not None
++     assert m.start() == 0
++     assert m.end() == len(seq)
++-
++-
++-@pytest.mark.parametrize(
++-    ("text", "n", "expected"),
++-    [
++-        # No escapes: behaves like a plain prefix slice.
++-        ("abcdef", 3, "abc"),
++-        ("abc", 10, "abc"),
++-        ("abc", 0, ""),
++-        ("abc", -1, ""),
++-        # A leading escape is kept and does not count toward the budget.
++-        (f"{ESC}[31mabcdef{ESC}[0m", 3, f"{ESC}[31mabc"),
++-        # A colon true-color escape stays intact; the cut lands after 3 chars.
++-        (f"{ESC}[38:2:1:2:3mabcdef", 3, f"{ESC}[38:2:1:2:3mabc"),
++-        # A trailing escape past the cut is not pulled in.
++-        (f"{ESC}[31mabc{ESC}[0m", 3, f"{ESC}[31mabc"),
++-    ],
++-)
++-def test_truncate_visible(text, n, expected):
++-    out = _truncate_visible(text, n)
++-    assert out == expected
++-    assert term_len(out) <= max(n, 0)
++diff --git a/tests/test_formatting.py b/tests/test_formatting.py
++index 5d70c6b39..4b0d5e2ec 100644
++--- a/tests/test_formatting.py
+++++ b/tests/test_formatting.py
++@@ -1,3 +1,5 @@
+++import threading
+++
++ import pytest
++ 
++ import click
++@@ -437,12 +439,12 @@ def test_help_formatter_write_text():
++     ("body", "width", "initial_indent"),
++     [
++         # Styled ``initial_indent`` must be measured by visible width, so the
++-        # ``Usage:`` prefix shouldn't push ``[OPTIONS]`` to the second line.
+++        # ``Usage:`` prefix shouldn't push ``CITY`` to the second line.
++         # Regression for the asymmetry between ``HelpFormatter.write_usage``
++         # (which sized the prefix with ``term_len``) and ``wrap_text``
++         # (which previously used raw ``len``).
++         pytest.param(
++-            "[OPTIONS]",
+++            "[OPTIONS] CITY",
++             30,
++             "\x1b[38;2;38;139;210m\x1b[1mUsage:\x1b[0m ",
++             id="styled-initial-indent-does-not-break-body",
++@@ -455,14 +457,6 @@ def test_help_formatter_write_text():
++             "",
++             id="styled-body-wraps-on-visible-width",
++         ),
++-        # ``_handle_long_word`` cuts a styled token between visible
++-        # characters; the ANSI escape sequence must not be split.
++-        pytest.param(
++-            "\x1b[31mabcdefghij\x1b[0m",
++-            5,
++-            "",
++-            id="styled-long-word-breaks-on-visible-width",
++-        ),
++         # Colon-delimited true-color (ISO 8613-6) escapes are excluded from the
++         # width budget too.
++         pytest.param(
++@@ -485,9 +479,9 @@ def test_wrap_text_visible_width(body, width, initial_indent):
++     """``wrap_text`` of styled input produces the same line layout as
++     ``wrap_text`` of the ANSI-stripped input.
++ 
++-    ANSI escape bytes must not count toward the width budget, regardless
++-    of whether they appear in the body, in ``initial_indent``, or when a
++-    styled token has to be broken in the middle.
+++    ANSI escape bytes must not count toward the width budget, whether they
+++    appear in the body or in ``initial_indent``. Wrapping moves or drops
+++    whitespace only: every escape sequence survives, in order.
++     """
++     styled = click.formatting.wrap_text(
++         body, width=width, initial_indent=initial_indent
++@@ -498,20 +492,84 @@ def test_wrap_text_visible_width(body, width, initial_indent):
++ 
++     styled_visible = [strip_ansi(line) for line in styled.splitlines()]
++     assert styled_visible == plain.splitlines()
+++    assert "".join(styled.split()) == "".join((initial_indent + body).split())
+++
+++
+++@pytest.mark.parametrize(
+++    ("text", "width", "expected"),
+++    [
+++        # A line breaks between words, never after a hyphen inside one.
+++        pytest.param(
+++            "Add --avoid-motorways to stay on country roads.",
+++            20,
+++            ["Add", "--avoid-motorways to", "stay on country", "roads."],
+++            id="hyphenated-word",
+++        ),
+++        # A word wider than the line is not cut: it goes on a line of its own.
+++        pytest.param(
+++            "Visit Llanfairpwllgwyngyll in Wales.",
+++            10,
+++            ["Visit", "Llanfairpwllgwyngyll", "in Wales."],
+++            id="long-word",
+++        ),
+++        # A styled word wider than the line stays whole with its escape
+++        # sequences.
+++        pytest.param(
+++            "Visit \x1b[31mLlanfairpwllgwyngyll\x1b[0m in Wales.",
+++            10,
+++            ["Visit", "\x1b[31mLlanfairpwllgwyngyll\x1b[0m", "in Wales."],
+++            id="styled-long-word",
+++        ),
+++    ],
+++)
+++def test_wrap_text_keeps_words_whole(text, width, expected):
+++    """``wrap_text`` breaks lines between words only."""
+++    assert click.formatting.wrap_text(text, width).splitlines() == expected
++ 
++ 
++-def test_write_usage_styled_prefix_keeps_options_on_one_line():
+++def test_wrap_text_rejects_width_below_one():
+++    """``wrap_text`` raises an error for a width that leaves no room for text."""
+++    with pytest.raises(ValueError, match="invalid width 0"):
+++        click.formatting.wrap_text("Rain in Paris.", 0)
+++
+++
+++@pytest.mark.parametrize(
+++    ("wrap", "expected"),
+++    [
+++        pytest.param(
+++            lambda: click.formatting.wrap_text(
+++                " rain", 5, initial_indent=" " * 8, subsequent_indent=" " * 8
+++            ),
+++            "        rain",
+++            id="wrap_text",
+++        ),
+++    ],
+++)
+++def test_wrap_under_indent_wider_than_width_returns(wrap, expected):
+++    """Text that starts with a space wraps under an indent wider than the width."""
+++    result = []
+++    # The standard library's TextWrapper loops forever on this input with
+++    # ``break_long_words=True``, on Python 3.10 to 3.16. Run the call in a thread,
+++    # so a regression fails the test instead of an infinite loop.
+++    thread = threading.Thread(target=lambda: result.append(wrap()), daemon=True)
+++    thread.start()
+++    thread.join(timeout=5)
+++    assert not thread.is_alive(), "wrapping did not return"
+++    assert result == [expected]
+++
+++
+++def test_write_usage_styled_prefix_keeps_arguments_on_one_line():
++     """End-to-end: a downstream-styled ``Usage:`` prefix should not split
++-    ``[OPTIONS]`` across two lines.
+++    the arguments across two lines.
++     """
++     styled_prefix = "\x1b[38;2;38;139;210m\x1b[1mUsage:\x1b[0m "
++ 
++     formatter = click.HelpFormatter(width=40)
++-    formatter.write_usage("cli", "[OPTIONS]", prefix=styled_prefix)
+++    formatter.write_usage("cli", "[OPTIONS] CITY", prefix=styled_prefix)
++     rendered = formatter.getvalue()
++ 
++     visible = strip_ansi(rendered)
++-    assert visible == "Usage: cli [OPTIONS]\n"
+++    assert visible == "Usage: cli [OPTIONS] CITY\n"
++ 
++ 
++ @pytest.mark.parametrize(
++@@ -600,6 +658,77 @@ def test_help_formatter_write_usage_without_args_styled_prefix():
++     assert "\x1b[" in rendered
++ 
++ 
+++@pytest.mark.parametrize(
+++    ("width", "args", "expected"),
+++    [
+++        # A line breaks between option names, never after a hyphen inside one.
+++        pytest.param(
+++            65,
+++            "--max-daily-temperature --min-nightly-temperature --wind-speed-unit"
+++            " --rain-gauge-location --cloud-cover-percentage --sea-level-pressure"
+++            " --snow-depth-threshold --dew-point-offset",
+++            [
+++                "Usage: forecast --max-daily-temperature --min-nightly-temperature",
+++                "                --wind-speed-unit --rain-gauge-location",
+++                "                --cloud-cover-percentage --sea-level-pressure",
+++                "                --snow-depth-threshold --dew-point-offset",
+++            ],
+++            id="hyphenated-options",
+++        ),
+++        # An argument wider than the line is written whole on its own line,
+++        # instead of being cut at a hyphen or between two letters.
+++        pytest.param(
+++            40,
+++            "[OPTIONS] --minimum-nightly-temperature CITY",
+++            [
+++                "Usage: forecast [OPTIONS]",
+++                "                --minimum-nightly-temperature",
+++                "                CITY",
+++            ],
+++            id="argument-wider-than-line",
+++        ),
+++        # When the arguments go below the program name, each one stays whole
+++        # too.
+++        pytest.param(
+++            16,
+++            "[OPTIONS] --minimum-nightly-temperature CITY",
+++            [
+++                "Usage: forecast",
+++                "           [OPTIONS]",
+++                "           --minimum-nightly-temperature",
+++                "           CITY",
+++            ],
+++            id="arguments-below-program-name",
+++        ),
+++    ],
+++)
+++def test_help_formatter_write_usage_keeps_arguments_whole(width, args, expected):
+++    """``HelpFormatter.write_usage`` breaks lines between arguments only."""
+++    f = click.HelpFormatter(width=width)
+++    f.write_usage("forecast", args)
+++    # Only line breaks are checked: the program name line can end with a space.
+++    assert [line.rstrip() for line in f.getvalue().splitlines()] == expected
+++
+++
+++@pytest.mark.parametrize(
+++    "write",
+++    [
+++        pytest.param(lambda f, text: f.write_usage("forecast", text), id="write_usage"),
+++        pytest.param(lambda f, text: f.write_text(text), id="write_text"),
+++        pytest.param(lambda f, text: f.write_dl([("--city", text)]), id="write_dl"),
+++    ],
+++)
+++def test_help_formatter_keeps_words_whole(write):
+++    """Each ``HelpFormatter`` method that wraps text breaks lines between
+++    words only.
+++    """
+++    words = "Add --avoid-motorways to visit Llanfairpwllgwyngyll by bus.".split()
+++    f = click.HelpFormatter(width=15)
+++    write(f, " ".join(words))
+++    # The usage line and the definition list put a term before the words.
+++    assert f.getvalue().split()[-len(words) :] == words
+++
+++
++ @pytest.mark.parametrize(
++     ("command_kwargs", "expected_usage_line"),
++     [
+--- a/_pr_tests.py
++++ b/_pr_tests.py
+@@ -0,0 +1,758 @@
++import threading
++
++import pytest
++
++import click
++from click._compat import strip_ansi
++
++
++def test_basic_functionality(runner):
++    @click.command()
++    def cli():
++        """First paragraph.
++
++        This is a very long second
++        paragraph and not correctly
++        wrapped but it will be rewrapped.
++
++        \b
++        This is
++        a paragraph
++        without rewrapping.
++
++        \b
++        1
++         2
++          3
++
++        And this is a paragraph
++        that will be rewrapped again.
++        """
++
++    result = runner.invoke(cli, ["--help"], terminal_width=60)
++    assert not result.exception
++    assert result.output.splitlines() == [
++        "Usage: cli [OPTIONS]",
++        "",
++        "  First paragraph.",
++        "",
++        "  This is a very long second paragraph and not correctly",
++        "  wrapped but it will be rewrapped.",
++        "",
++        "  This is",
++        "  a paragraph",
++        "  without rewrapping.",
++        "",
++        "  1",
++        "   2",
++        "    3",
++        "",
++        "  And this is a paragraph that will be rewrapped again.",
++        "",
++        "Options:",
++        "  --help  Show this message and exit.",
++    ]
++
++
++def test_wrapping_long_options_strings(runner):
++    @click.group()
++    def cli():
++        """Top level command"""
++
++    @cli.group()
++    def a_very_long():
++        """Second level"""
++
++    @a_very_long.command()
++    @click.argument("first")
++    @click.argument("second")
++    @click.argument("third")
++    @click.argument("fourth")
++    @click.argument("fifth")
++    @click.argument("sixth")
++    def command():
++        """A command."""
++
++    # 54 is chosen as a length where the second line is one character
++    # longer than the maximum length.
++    result = runner.invoke(cli, ["a-very-long", "command", "--help"], terminal_width=54)
++    assert not result.exception
++    assert result.output.splitlines() == [
++        "Usage: cli a-very-long command [OPTIONS] FIRST SECOND",
++        "                               THIRD FOURTH FIFTH",
++        "                               SIXTH",
++        "",
++        "  A command.",
++        "",
++        "Options:",
++        "  --help  Show this message and exit.",
++    ]
++
++
++def test_wrapping_long_command_name(runner):
++    @click.group()
++    def cli():
++        """Top level command"""
++
++    @cli.group()
++    def a_very_very_very_long():
++        """Second level"""
++
++    @a_very_very_very_long.command()
++    @click.argument("first")
++    @click.argument("second")
++    @click.argument("third")
++    @click.argument("fourth")
++    @click.argument("fifth")
++    @click.argument("sixth")
++    def command():
++        """A command."""
++
++    result = runner.invoke(
++        cli, ["a-very-very-very-long", "command", "--help"], terminal_width=54
++    )
++    assert not result.exception
++    assert result.output.splitlines() == [
++        "Usage: cli a-very-very-very-long command ",
++        "           [OPTIONS] FIRST SECOND THIRD FOURTH FIFTH",
++        "           SIXTH",
++        "",
++        "  A command.",
++        "",
++        "Options:",
++        "  --help  Show this message and exit.",
++    ]
++
++
++def test_formatting_empty_help_lines(runner):
++    @click.command()
++    def cli():
++        # fmt: off
++        """Top level command
++
++        """
++        # fmt: on
++
++    result = runner.invoke(cli, ["--help"])
++    assert not result.exception
++    assert result.output.splitlines() == [
++        "Usage: cli [OPTIONS]",
++        "",
++        "  Top level command",
++        "",
++        "",
++        "",
++        "Options:",
++        "  --help  Show this message and exit.",
++    ]
++
++
++def test_formatting_usage_error(runner):
++    @click.command()
++    @click.argument("arg")
++    def cmd(arg):
++        click.echo(f"arg:{arg}")
++
++    result = runner.invoke(cmd, [])
++    assert result.exit_code == 2
++    assert result.output.splitlines() == [
++        "Usage: cmd [OPTIONS] ARG",
++        "Try 'cmd --help' for help.",
++        "",
++        "Error: Missing argument 'ARG'.",
++    ]
++
++
++def test_formatting_usage_error_metavar_missing_arg(runner):
++    """
++    :author: @r-m-n
++    """
++
++    @click.command()
++    @click.argument("arg", metavar="metavar")
++    def cmd(arg):
++        pass
++
++    result = runner.invoke(cmd, [])
++    assert result.exit_code == 2
++    assert result.output.splitlines() == [
++        "Usage: cmd [OPTIONS] metavar",
++        "Try 'cmd --help' for help.",
++        "",
++        "Error: Missing argument 'metavar'.",
++    ]
++
++
++def test_formatting_usage_error_metavar_bad_arg(runner):
++    @click.command()
++    @click.argument("arg", type=click.INT, metavar="metavar")
++    def cmd(arg):
++        pass
++
++    result = runner.invoke(cmd, ["3.14"])
++    assert result.exit_code == 2
++    assert result.output.splitlines() == [
++        "Usage: cmd [OPTIONS] metavar",
++        "Try 'cmd --help' for help.",
++        "",
++        "Error: Invalid value for 'metavar': '3.14' is not a valid integer.",
++    ]
++
++
++def test_formatting_usage_error_nested(runner):
++    @click.group()
++    def cmd():
++        pass
++
++    @cmd.command()
++    @click.argument("bar")
++    def foo(bar):
++        click.echo(f"foo:{bar}")
++
++    result = runner.invoke(cmd, ["foo"])
++    assert result.exit_code == 2
++    assert result.output.splitlines() == [
++        "Usage: cmd foo [OPTIONS] BAR",
++        "Try 'cmd foo --help' for help.",
++        "",
++        "Error: Missing argument 'BAR'.",
++    ]
++
++
++def test_formatting_usage_error_no_help(runner):
++    @click.command(add_help_option=False)
++    @click.argument("arg")
++    def cmd(arg):
++        click.echo(f"arg:{arg}")
++
++    result = runner.invoke(cmd, [])
++    assert result.exit_code == 2
++    assert result.output.splitlines() == [
++        "Usage: cmd [OPTIONS] ARG",
++        "",
++        "Error: Missing argument 'ARG'.",
++    ]
++
++
++def test_formatting_usage_custom_help(runner):
++    @click.command(context_settings=dict(help_option_names=["--man"]))
++    @click.argument("arg")
++    def cmd(arg):
++        click.echo(f"arg:{arg}")
++
++    result = runner.invoke(cmd, [])
++    assert result.exit_code == 2
++    assert result.output.splitlines() == [
++        "Usage: cmd [OPTIONS] ARG",
++        "Try 'cmd --man' for help.",
++        "",
++        "Error: Missing argument 'ARG'.",
++    ]
++
++
++@pytest.mark.parametrize(
++    ("help_names", "extra_options", "expected_hint"),
++    [
++        # No shadowing, longest name is picked.
++        (["-h", "--help"], [], "Try 'cli foo --help' for help."),
++        # -h shadowed by a subcommand option, --help still available.
++        (
++            ["-h", "--help"],
++            [click.option("--host", "-h")],
++            "Try 'cli foo --help' for help.",
++        ),
++        # --help shadowed, -h still available.
++        (
++            ["-h", "--help"],
++            [click.option("--help-file", "--help")],
++            "Try 'cli foo -h' for help.",
++        ),
++        # Both names shadowed: no hint line at all.
++        (
++            ["-h", "--help"],
++            [click.option("--host", "-h"), click.option("--help-file", "--help")],
++            None,
++        ),
++        # Single custom help name, not shadowed.
++        (["--man"], [], "Try 'cli foo --man' for help."),
++        # Three help names, one shadowed, longest survivor picked.
++        (
++            ["-h", "--help", "--info"],
++            [click.option("--info-file", "--info")],
++            "Try 'cli foo --help' for help.",
++        ),
++    ],
++)
++def test_formatting_usage_error_help_hint(
++    runner, help_names, extra_options, expected_hint
++):
++    """The error hint should only show non-shadowed help option names, picking the
++    longest for readability.
++    """
++
++    @click.group(context_settings={"help_option_names": help_names})
++    def cli():
++        pass
++
++    @cli.command()
++    @click.argument("required_arg")
++    def foo(required_arg, **kwargs):
++        pass
++
++    for option in extra_options:
++        option(foo)
++
++    result = runner.invoke(cli, ["foo"])
++    assert result.exit_code == 2
++    lines = result.output.splitlines()
++    assert lines[0] == "Usage: cli foo [OPTIONS] REQUIRED_ARG"
++    assert lines[-1] == "Error: Missing argument 'REQUIRED_ARG'."
++    if expected_hint is not None:
++        assert expected_hint in lines
++    else:
++        assert not any(line.startswith("Try ") for line in lines)
++
++
++def test_formatting_custom_type_metavar(runner):
++    class MyType(click.ParamType):
++        def get_metavar(self, param: click.Parameter, ctx: click.Context):
++            return "MY_TYPE"
++
++    @click.command("foo")
++    @click.help_option()
++    @click.argument("param", type=MyType())
++    def cmd(param):
++        pass
++
++    result = runner.invoke(cmd, "--help")
++    assert not result.exception
++    assert result.output.splitlines() == [
++        "Usage: foo [OPTIONS] MY_TYPE",
++        "",
++        "Options:",
++        "  --help  Show this message and exit.",
++    ]
++
++
++def test_truncating_docstring(runner):
++    @click.command()
++    @click.pass_context
++    def cli(ctx):
++        """First paragraph.
++
++        This is a very long second
++        paragraph and not correctly
++        wrapped but it will be rewrapped.
++        \f
++
++        :param click.core.Context ctx: Click context.
++        """
++
++    result = runner.invoke(cli, ["--help"], terminal_width=60)
++    assert not result.exception
++    assert result.output.splitlines() == [
++        "Usage: cli [OPTIONS]",
++        "",
++        "  First paragraph.",
++        "",
++        "  This is a very long second paragraph and not correctly",
++        "  wrapped but it will be rewrapped.",
++        "",
++        "Options:",
++        "  --help  Show this message and exit.",
++    ]
++
++
++def test_truncating_docstring_no_help(runner):
++    @click.command()
++    @click.pass_context
++    def cli(ctx):
++        """
++        \f
++
++        This text should be truncated.
++        """
++
++    result = runner.invoke(cli, ["--help"], terminal_width=60)
++    assert not result.exception
++    assert result.output.splitlines() == [
++        "Usage: cli [OPTIONS]",
++        "",
++        "Options:",
++        "  --help  Show this message and exit.",
++    ]
++
++
++def test_removing_multiline_marker(runner):
++    @click.group()
++    def cli():
++        pass
++
++    @cli.command()
++    def cmd1():
++        """\b
++        This is command with a multiline help text
++        which should not be rewrapped.
++        The output of the short help text should
++        not contain the multiline marker.
++        """
++        pass
++
++    result = runner.invoke(cli, ["--help"])
++    assert "\b" not in result.output
++
++
++def test_global_show_default(runner):
++    @click.command(context_settings=dict(show_default=True))
++    @click.option("-f", "in_file", default="out.txt", help="Output file name")
++    def cli():
++        pass
++
++    result = runner.invoke(cli, ["--help"])
++    # the default to "--help" is not shown because it is False
++    assert result.output.splitlines() == [
++        "Usage: cli [OPTIONS]",
++        "",
++        "Options:",
++        "  -f TEXT  Output file name  [default: out.txt]",
++        "  --help   Show this message and exit.",
++    ]
++
++
++def test_formatting_with_options_metavar_empty(runner):
++    cli = click.Command("cli", options_metavar="", params=[click.Argument(["var"])])
++    result = runner.invoke(cli, ["--help"])
++    assert "Usage: cli VAR\n" in result.output
++
++
++def test_help_formatter_write_text():
++    text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit"
++    formatter = click.HelpFormatter(width=len("  Lorem ipsum dolor sit amet,"))
++    formatter.current_indent = 2
++    formatter.write_text(text)
++    actual = formatter.getvalue()
++    expected = "  Lorem ipsum dolor sit amet,\n  consectetur adipiscing elit\n"
++    assert actual == expected
++
++
++@pytest.mark.parametrize(
++    ("body", "width", "initial_indent"),
++    [
++        # Styled ``initial_indent`` must be measured by visible width, so the
++        # ``Usage:`` prefix shouldn't push ``CITY`` to the second line.
++        # Regression for the asymmetry between ``HelpFormatter.write_usage``
++        # (which sized the prefix with ``term_len``) and ``wrap_text``
++        # (which previously used raw ``len``).
++        pytest.param(
++            "[OPTIONS] CITY",
++            30,
++            "\x1b[38;2;38;139;210m\x1b[1mUsage:\x1b[0m ",
++            id="styled-initial-indent-does-not-break-body",
++        ),
++        # Styled chunks in the body itself wrap on visible width.
++        pytest.param(
++            "\x1b[31malpha\x1b[0m \x1b[31mbeta\x1b[0m"
++            " \x1b[31mgamma\x1b[0m \x1b[31mdelta\x1b[0m",
++            15,
++            "",
++            id="styled-body-wraps-on-visible-width",
++        ),
++        # Colon-delimited true-color (ISO 8613-6) escapes are excluded from the
++        # width budget too.
++        pytest.param(
++            "\x1b[38:2:255:0:0malpha\x1b[0m \x1b[38:2:0:255:0mbeta\x1b[0m"
++            " \x1b[38:2:0:0:255mgamma\x1b[0m \x1b[38:2:9:9:9mdelta\x1b[0m",
++            15,
++            "",
++            id="colon-truecolor-body-wraps-on-visible-width",
++        ),
++        # A mouse-reporting sequence embedded mid-line is zero-width too.
++        pytest.param(
++            "\x1b[<0;1;1malpha beta gamma delta\x1b[<0;1;1m",
++            15,
++            "",
++            id="mouse-sequence-is-zero-width",
++        ),
++    ],
++)
++def test_wrap_text_visible_width(body, width, initial_indent):
++    """``wrap_text`` of styled input produces the same line layout as
++    ``wrap_text`` of the ANSI-stripped input.
++
++    ANSI escape bytes must not count toward the width budget, whether they
++    appear in the body or in ``initial_indent``. Wrapping moves or drops
++    whitespace only: every escape sequence survives, in order.
++    """
++    styled = click.formatting.wrap_text(
++        body, width=width, initial_indent=initial_indent
++    )
++    plain = click.formatting.wrap_text(
++        strip_ansi(body), width=width, initial_indent=strip_ansi(initial_indent)
++    )
++
++    styled_visible = [strip_ansi(line) for line in styled.splitlines()]
++    assert styled_visible == plain.splitlines()
++    assert "".join(styled.split()) == "".join((initial_indent + body).split())
++
++
++@pytest.mark.parametrize(
++    ("text", "width", "expected"),
++    [
++        # A line breaks between words, never after a hyphen inside one.
++        pytest.param(
++            "Add --avoid-motorways to stay on country roads.",
++            20,
++            ["Add", "--avoid-motorways to", "stay on country", "roads."],
++            id="hyphenated-word",
++        ),
++        # A word wider than the line is not cut: it goes on a line of its own.
++        pytest.param(
++            "Visit Llanfairpwllgwyngyll in Wales.",
++            10,
++            ["Visit", "Llanfairpwllgwyngyll", "in Wales."],
++            id="long-word",
++        ),
++        # A styled word wider than the line stays whole with its escape
++        # sequences.
++        pytest.param(
++            "Visit \x1b[31mLlanfairpwllgwyngyll\x1b[0m in Wales.",
++            10,
++            ["Visit", "\x1b[31mLlanfairpwllgwyngyll\x1b[0m", "in Wales."],
++            id="styled-long-word",
++        ),
++    ],
++)
++def test_wrap_text_keeps_words_whole(text, width, expected):
++    """``wrap_text`` breaks lines between words only."""
++    assert click.formatting.wrap_text(text, width).splitlines() == expected
++
++
++def test_wrap_text_rejects_width_below_one():
++    """``wrap_text`` raises an error for a width that leaves no room for text."""
++    with pytest.raises(ValueError, match="invalid width 0"):
++        click.formatting.wrap_text("Rain in Paris.", 0)
++
++
++@pytest.mark.parametrize(
++    ("wrap", "expected"),
++    [
++        pytest.param(
++            lambda: click.formatting.wrap_text(
++                " rain", 5, initial_indent=" " * 8, subsequent_indent=" " * 8
++            ),
++            "        rain",
++            id="wrap_text",
++        ),
++    ],
++)
++def test_wrap_under_indent_wider_than_width_returns(wrap, expected):
++    """Text that starts with a space wraps under an indent wider than the width."""
++    result = []
++    # The standard library's TextWrapper loops forever on this input with
++    # ``break_long_words=True``, on Python 3.10 to 3.16. Run the call in a thread,
++    # so a regression fails the test instead of an infinite loop.
++    thread = threading.Thread(target=lambda: result.append(wrap()), daemon=True)
++    thread.start()
++    thread.join(timeout=5)
++    assert not thread.is_alive(), "wrapping did not return"
++    assert result == [expected]
++
++
++def test_write_usage_styled_prefix_keeps_arguments_on_one_line():
++    """End-to-end: a downstream-styled ``Usage:`` prefix should not split
++    the arguments across two lines.
++    """
++    styled_prefix = "\x1b[38;2;38;139;210m\x1b[1mUsage:\x1b[0m "
++
++    formatter = click.HelpFormatter(width=40)
++    formatter.write_usage("cli", "[OPTIONS] CITY", prefix=styled_prefix)
++    rendered = formatter.getvalue()
++
++    visible = strip_ansi(rendered)
++    assert visible == "Usage: cli [OPTIONS] CITY\n"
++
++
++@pytest.mark.parametrize(
++    ("formatter_kwargs", "current_indent", "prog", "args", "prefix", "expected"),
++    [
++        # The default prefix used to emit only a blank line because
++        # ``wrap_text("", initial_indent=usage_prefix)`` returned ``""`` and discarded
++        # the prefix.
++        pytest.param(
++            {},
++            0,
++            "Program",
++            "",
++            None,
++            "Usage: Program\n",
++            id="empty-args-default-prefix",
++        ),
++        # A caller-supplied prefix is preserved verbatim.
++        pytest.param(
++            {},
++            0,
++            "Program",
++            "",
++            "Run: ",
++            "Run: Program\n",
++            id="empty-args-custom-prefix",
++        ),
++        # ``current_indent`` is preserved even with no args to render.
++        pytest.param(
++            {},
++            4,
++            "Program",
++            "",
++            None,
++            "Usage: Program\n",
++            id="empty-args-indented",
++        ),
++        # Prog too long to share a line with args: the wrap branch must not
++        # emit a second line.
++        pytest.param(
++            {"width": 20},
++            0,
++            "VeryLongProgramName",
++            "",
++            None,
++            "Usage: VeryLongProgramName\n",
++            id="empty-args-long-prog",
++        ),
++        # With non-empty args, the separator space between prog and args is preserved.
++        pytest.param(
++            {},
++            0,
++            "Program",
++            "[OPTIONS]",
++            None,
++            "Usage: Program [OPTIONS]\n",
++            id="with-args-default-prefix",
++        ),
++    ],
++)
++def test_help_formatter_write_usage(
++    formatter_kwargs, current_indent, prog, args, prefix, expected
++):
++    """``HelpFormatter.write_usage`` renders a single usage line whose
++    trailing separator tracks whether ``args`` is non-empty.
++    """
++    f = click.HelpFormatter(**formatter_kwargs)
++    f.current_indent = current_indent
++    if prefix is None:
++        f.write_usage(prog, args)
++    else:
++        f.write_usage(prog, args, prefix=prefix)
++    assert f.getvalue() == expected
++
++
++def test_help_formatter_write_usage_without_args_styled_prefix():
++    """A downstream-styled prefix is preserved when ``args`` is empty:
++    the ANSI escape sequences survive, only the trailing separator is
++    removed.
++    """
++    styled_prefix = "\x1b[38;2;38;139;210m\x1b[1mUsage:\x1b[0m "
++    f = click.HelpFormatter()
++    f.write_usage("cli", prefix=styled_prefix)
++    rendered = f.getvalue()
++    assert strip_ansi(rendered) == "Usage: cli\n"
++    assert "\x1b[" in rendered
++
++
++@pytest.mark.parametrize(
++    ("width", "args", "expected"),
++    [
++        # A line breaks between option names, never after a hyphen inside one.
++        pytest.param(
++            65,
++            "--max-daily-temperature --min-nightly-temperature --wind-speed-unit"
++            " --rain-gauge-location --cloud-cover-percentage --sea-level-pressure"
++            " --snow-depth-threshold --dew-point-offset",
++            [
++                "Usage: forecast --max-daily-temperature --min-nightly-temperature",
++                "                --wind-speed-unit --rain-gauge-location",
++                "                --cloud-cover-percentage --sea-level-pressure",
++                "                --snow-depth-threshold --dew-point-offset",
++            ],
++            id="hyphenated-options",
++        ),
++        # An argument wider than the line is written whole on its own line,
++        # instead of being cut at a hyphen or between two letters.
++        pytest.param(
++            40,
++            "[OPTIONS] --minimum-nightly-temperature CITY",
++            [
++                "Usage: forecast [OPTIONS]",
++                "                --minimum-nightly-temperature",
++                "                CITY",
++            ],
++            id="argument-wider-than-line",
++        ),
++        # When the arguments go below the program name, each one stays whole
++        # too.
++        pytest.param(
++            16,
++            "[OPTIONS] --minimum-nightly-temperature CITY",
++            [
++                "Usage: forecast",
++                "           [OPTIONS]",
++                "           --minimum-nightly-temperature",
++                "           CITY",
++            ],
++            id="arguments-below-program-name",
++        ),
++    ],
++)
++def test_help_formatter_write_usage_keeps_arguments_whole(width, args, expected):
++    """``HelpFormatter.write_usage`` breaks lines between arguments only."""
++    f = click.HelpFormatter(width=width)
++    f.write_usage("forecast", args)
++    # Only line breaks are checked: the program name line can end with a space.
++    assert [line.rstrip() for line in f.getvalue().splitlines()] == expected
++
++
++@pytest.mark.parametrize(
++    "write",
++    [
++        pytest.param(lambda f, text: f.write_usage("forecast", text), id="write_usage"),
++        pytest.param(lambda f, text: f.write_text(text), id="write_text"),
++        pytest.param(lambda f, text: f.write_dl([("--city", text)]), id="write_dl"),
++    ],
++)
++def test_help_formatter_keeps_words_whole(write):
++    """Each ``HelpFormatter`` method that wraps text breaks lines between
++    words only.
++    """
++    words = "Add --avoid-motorways to visit Llanfairpwllgwyngyll by bus.".split()
++    f = click.HelpFormatter(width=15)
++    write(f, " ".join(words))
++    # The usage line and the definition list put a term before the words.
++    assert f.getvalue().split()[-len(words) :] == words
++
++
++@pytest.mark.parametrize(
++    ("command_kwargs", "expected_usage_line"),
++    [
++        # End-to-end regression: an empty ``options_metavar`` with no parameters used to
++        # render a blank usage line.
++        pytest.param(
++            {"options_metavar": ""},
++            "Usage: cli",
++            id="empty-options-metavar-no-params",
++        ),
++        # End-to-end regression: ``options_metavar=None`` is the documented
++        # way to suppress the ``[OPTIONS]`` slot entirely.
++        pytest.param(
++            {"options_metavar": None},
++            "Usage: cli",
++            id="none-options-metavar-no-params",
++        ),
++    ],
++)
++def test_command_write_usage_no_args(runner, command_kwargs, expected_usage_line):
++    """End-to-end: a command with no parameters and an empty or absent
++    ``options_metavar`` renders a usage line with just the program name,
++    no trailing space.
++    """
++    cli = click.Command("cli", **command_kwargs)
++    result = runner.invoke(cli, ["--help"])
++    assert result.output.splitlines()[0] == expected_usage_line
+--- a/_scratch/conftest.py
++++ b/_scratch/conftest.py
+@@ -0,0 +1,8 @@
++import pytest
++
++from click.testing import CliRunner
++
++
++@pytest.fixture(scope="function")
++def runner(request):
++    return CliRunner()
+--- a/_scratch/test_formatting_upstream.py
++++ b/_scratch/test_formatting_upstream.py
+@@ -0,0 +1,758 @@
++import threading
++
++import pytest
++
++import click
++from click._compat import strip_ansi
++
++
++def test_basic_functionality(runner):
++    @click.command()
++    def cli():
++        """First paragraph.
++
++        This is a very long second
++        paragraph and not correctly
++        wrapped but it will be rewrapped.
++
++        \b
++        This is
++        a paragraph
++        without rewrapping.
++
++        \b
++        1
++         2
++          3
++
++        And this is a paragraph
++        that will be rewrapped again.
++        """
++
++    result = runner.invoke(cli, ["--help"], terminal_width=60)
++    assert not result.exception
++    assert result.output.splitlines() == [
++        "Usage: cli [OPTIONS]",
++        "",
++        "  First paragraph.",
++        "",
++        "  This is a very long second paragraph and not correctly",
++        "  wrapped but it will be rewrapped.",
++        "",
++        "  This is",
++        "  a paragraph",
++        "  without rewrapping.",
++        "",
++        "  1",
++        "   2",
++        "    3",
++        "",
++        "  And this is a paragraph that will be rewrapped again.",
++        "",
++        "Options:",
++        "  --help  Show this message and exit.",
++    ]
++
++
++def test_wrapping_long_options_strings(runner):
++    @click.group()
++    def cli():
++        """Top level command"""
++
++    @cli.group()
++    def a_very_long():
++        """Second level"""
++
++    @a_very_long.command()
++    @click.argument("first")
++    @click.argument("second")
++    @click.argument("third")
++    @click.argument("fourth")
++    @click.argument("fifth")
++    @click.argument("sixth")
++    def command():
++        """A command."""
++
++    # 54 is chosen as a length where the second line is one character
++    # longer than the maximum length.
++    result = runner.invoke(cli, ["a-very-long", "command", "--help"], terminal_width=54)
++    assert not result.exception
++    assert result.output.splitlines() == [
++        "Usage: cli a-very-long command [OPTIONS] FIRST SECOND",
++        "                               THIRD FOURTH FIFTH",
++        "                               SIXTH",
++        "",
++        "  A command.",
++        "",
++        "Options:",
++        "  --help  Show this message and exit.",
++    ]
++
++
++def test_wrapping_long_command_name(runner):
++    @click.group()
++    def cli():
++        """Top level command"""
++
++    @cli.group()
++    def a_very_very_very_long():
++        """Second level"""
++
++    @a_very_very_very_long.command()
++    @click.argument("first")
++    @click.argument("second")
++    @click.argument("third")
++    @click.argument("fourth")
++    @click.argument("fifth")
++    @click.argument("sixth")
++    def command():
++        """A command."""
++
++    result = runner.invoke(
++        cli, ["a-very-very-very-long", "command", "--help"], terminal_width=54
++    )
++    assert not result.exception
++    assert result.output.splitlines() == [
++        "Usage: cli a-very-very-very-long command ",
++        "           [OPTIONS] FIRST SECOND THIRD FOURTH FIFTH",
++        "           SIXTH",
++        "",
++        "  A command.",
++        "",
++        "Options:",
++        "  --help  Show this message and exit.",
++    ]
++
++
++def test_formatting_empty_help_lines(runner):
++    @click.command()
++    def cli():
++        # fmt: off
++        """Top level command
++
++        """
++        # fmt: on
++
++    result = runner.invoke(cli, ["--help"])
++    assert not result.exception
++    assert result.output.splitlines() == [
++        "Usage: cli [OPTIONS]",
++        "",
++        "  Top level command",
++        "",
++        "",
++        "",
++        "Options:",
++        "  --help  Show this message and exit.",
++    ]
++
++
++def test_formatting_usage_error(runner):
++    @click.command()
++    @click.argument("arg")
++    def cmd(arg):
++        click.echo(f"arg:{arg}")
++
++    result = runner.invoke(cmd, [])
++    assert result.exit_code == 2
++    assert result.output.splitlines() == [
++        "Usage: cmd [OPTIONS] ARG",
++        "Try 'cmd --help' for help.",
++        "",
++        "Error: Missing argument 'ARG'.",
++    ]
++
++
++def test_formatting_usage_error_metavar_missing_arg(runner):
++    """
++    :author: @r-m-n
++    """
++
++    @click.command()
++    @click.argument("arg", metavar="metavar")
++    def cmd(arg):
++        pass
++
++    result = runner.invoke(cmd, [])
++    assert result.exit_code == 2
++    assert result.output.splitlines() == [
++        "Usage: cmd [OPTIONS] metavar",
++        "Try 'cmd --help' for help.",
++        "",
++        "Error: Missing argument 'metavar'.",
++    ]
++
++
++def test_formatting_usage_error_metavar_bad_arg(runner):
++    @click.command()
++    @click.argument("arg", type=click.INT, metavar="metavar")
++    def cmd(arg):
++        pass
++
++    result = runner.invoke(cmd, ["3.14"])
++    assert result.exit_code == 2
++    assert result.output.splitlines() == [
++        "Usage: cmd [OPTIONS] metavar",
++        "Try 'cmd --help' for help.",
++        "",
++        "Error: Invalid value for 'metavar': '3.14' is not a valid integer.",
++    ]
++
++
++def test_formatting_usage_error_nested(runner):
++    @click.group()
++    def cmd():
++        pass
++
++    @cmd.command()
++    @click.argument("bar")
++    def foo(bar):
++        click.echo(f"foo:{bar}")
++
++    result = runner.invoke(cmd, ["foo"])
++    assert result.exit_code == 2
++    assert result.output.splitlines() == [
++        "Usage: cmd foo [OPTIONS] BAR",
++        "Try 'cmd foo --help' for help.",
++        "",
++        "Error: Missing argument 'BAR'.",
++    ]
++
++
++def test_formatting_usage_error_no_help(runner):
++    @click.command(add_help_option=False)
++    @click.argument("arg")
++    def cmd(arg):
++        click.echo(f"arg:{arg}")
++
++    result = runner.invoke(cmd, [])
++    assert result.exit_code == 2
++    assert result.output.splitlines() == [
++        "Usage: cmd [OPTIONS] ARG",
++        "",
++        "Error: Missing argument 'ARG'.",
++    ]
++
++
++def test_formatting_usage_custom_help(runner):
++    @click.command(context_settings=dict(help_option_names=["--man"]))
++    @click.argument("arg")
++    def cmd(arg):
++        click.echo(f"arg:{arg}")
++
++    result = runner.invoke(cmd, [])
++    assert result.exit_code == 2
++    assert result.output.splitlines() == [
++        "Usage: cmd [OPTIONS] ARG",
++        "Try 'cmd --man' for help.",
++        "",
++        "Error: Missing argument 'ARG'.",
++    ]
++
++
++@pytest.mark.parametrize(
++    ("help_names", "extra_options", "expected_hint"),
++    [
++        # No shadowing, longest name is picked.
++        (["-h", "--help"], [], "Try 'cli foo --help' for help."),
++        # -h shadowed by a subcommand option, --help still available.
++        (
++            ["-h", "--help"],
++            [click.option("--host", "-h")],
++            "Try 'cli foo --help' for help.",
++        ),
++        # --help shadowed, -h still available.
++        (
++            ["-h", "--help"],
++            [click.option("--help-file", "--help")],
++            "Try 'cli foo -h' for help.",
++        ),
++        # Both names shadowed: no hint line at all.
++        (
++            ["-h", "--help"],
++            [click.option("--host", "-h"), click.option("--help-file", "--help")],
++            None,
++        ),
++        # Single custom help name, not shadowed.
++        (["--man"], [], "Try 'cli foo --man' for help."),
++        # Three help names, one shadowed, longest survivor picked.
++        (
++            ["-h", "--help", "--info"],
++            [click.option("--info-file", "--info")],
++            "Try 'cli foo --help' for help.",
++        ),
++    ],
++)
++def test_formatting_usage_error_help_hint(
++    runner, help_names, extra_options, expected_hint
++):
++    """The error hint should only show non-shadowed help option names, picking the
++    longest for readability.
++    """
++
++    @click.group(context_settings={"help_option_names": help_names})
++    def cli():
++        pass
++
++    @cli.command()
++    @click.argument("required_arg")
++    def foo(required_arg, **kwargs):
++        pass
++
++    for option in extra_options:
++        option(foo)
++
++    result = runner.invoke(cli, ["foo"])
++    assert result.exit_code == 2
++    lines = result.output.splitlines()
++    assert lines[0] == "Usage: cli foo [OPTIONS] REQUIRED_ARG"
++    assert lines[-1] == "Error: Missing argument 'REQUIRED_ARG'."
++    if expected_hint is not None:
++        assert expected_hint in lines
++    else:
++        assert not any(line.startswith("Try ") for line in lines)
++
++
++def test_formatting_custom_type_metavar(runner):
++    class MyType(click.ParamType):
++        def get_metavar(self, param: click.Parameter, ctx: click.Context):
++            return "MY_TYPE"
++
++    @click.command("foo")
++    @click.help_option()
++    @click.argument("param", type=MyType())
++    def cmd(param):
++        pass
++
++    result = runner.invoke(cmd, "--help")
++    assert not result.exception
++    assert result.output.splitlines() == [
++        "Usage: foo [OPTIONS] MY_TYPE",
++        "",
++        "Options:",
++        "  --help  Show this message and exit.",
++    ]
++
++
++def test_truncating_docstring(runner):
++    @click.command()
++    @click.pass_context
++    def cli(ctx):
++        """First paragraph.
++
++        This is a very long second
++        paragraph and not correctly
++        wrapped but it will be rewrapped.
++        \f
++
++        :param click.core.Context ctx: Click context.
++        """
++
++    result = runner.invoke(cli, ["--help"], terminal_width=60)
++    assert not result.exception
++    assert result.output.splitlines() == [
++        "Usage: cli [OPTIONS]",
++        "",
++        "  First paragraph.",
++        "",
++        "  This is a very long second paragraph and not correctly",
++        "  wrapped but it will be rewrapped.",
++        "",
++        "Options:",
++        "  --help  Show this message and exit.",
++    ]
++
++
++def test_truncating_docstring_no_help(runner):
++    @click.command()
++    @click.pass_context
++    def cli(ctx):
++        """
++        \f
++
++        This text should be truncated.
++        """
++
++    result = runner.invoke(cli, ["--help"], terminal_width=60)
++    assert not result.exception
++    assert result.output.splitlines() == [
++        "Usage: cli [OPTIONS]",
++        "",
++        "Options:",
++        "  --help  Show this message and exit.",
++    ]
++
++
++def test_removing_multiline_marker(runner):
++    @click.group()
++    def cli():
++        pass
++
++    @cli.command()
++    def cmd1():
++        """\b
++        This is command with a multiline help text
++        which should not be rewrapped.
++        The output of the short help text should
++        not contain the multiline marker.
++        """
++        pass
++
++    result = runner.invoke(cli, ["--help"])
++    assert "\b" not in result.output
++
++
++def test_global_show_default(runner):
++    @click.command(context_settings=dict(show_default=True))
++    @click.option("-f", "in_file", default="out.txt", help="Output file name")
++    def cli():
++        pass
++
++    result = runner.invoke(cli, ["--help"])
++    # the default to "--help" is not shown because it is False
++    assert result.output.splitlines() == [
++        "Usage: cli [OPTIONS]",
++        "",
++        "Options:",
++        "  -f TEXT  Output file name  [default: out.txt]",
++        "  --help   Show this message and exit.",
++    ]
++
++
++def test_formatting_with_options_metavar_empty(runner):
++    cli = click.Command("cli", options_metavar="", params=[click.Argument(["var"])])
++    result = runner.invoke(cli, ["--help"])
++    assert "Usage: cli VAR\n" in result.output
++
++
++def test_help_formatter_write_text():
++    text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit"
++    formatter = click.HelpFormatter(width=len("  Lorem ipsum dolor sit amet,"))
++    formatter.current_indent = 2
++    formatter.write_text(text)
++    actual = formatter.getvalue()
++    expected = "  Lorem ipsum dolor sit amet,\n  consectetur adipiscing elit\n"
++    assert actual == expected
++
++
++@pytest.mark.parametrize(
++    ("body", "width", "initial_indent"),
++    [
++        # Styled ``initial_indent`` must be measured by visible width, so the
++        # ``Usage:`` prefix shouldn't push ``CITY`` to the second line.
++        # Regression for the asymmetry between ``HelpFormatter.write_usage``
++        # (which sized the prefix with ``term_len``) and ``wrap_text``
++        # (which previously used raw ``len``).
++        pytest.param(
++            "[OPTIONS] CITY",
++            30,
++            "\x1b[38;2;38;139;210m\x1b[1mUsage:\x1b[0m ",
++            id="styled-initial-indent-does-not-break-body",
++        ),
++        # Styled chunks in the body itself wrap on visible width.
++        pytest.param(
++            "\x1b[31malpha\x1b[0m \x1b[31mbeta\x1b[0m"
++            " \x1b[31mgamma\x1b[0m \x1b[31mdelta\x1b[0m",
++            15,
++            "",
++            id="styled-body-wraps-on-visible-width",
++        ),
++        # Colon-delimited true-color (ISO 8613-6) escapes are excluded from the
++        # width budget too.
++        pytest.param(
++            "\x1b[38:2:255:0:0malpha\x1b[0m \x1b[38:2:0:255:0mbeta\x1b[0m"
++            " \x1b[38:2:0:0:255mgamma\x1b[0m \x1b[38:2:9:9:9mdelta\x1b[0m",
++            15,
++            "",
++            id="colon-truecolor-body-wraps-on-visible-width",
++        ),
++        # A mouse-reporting sequence embedded mid-line is zero-width too.
++        pytest.param(
++            "\x1b[<0;1;1malpha beta gamma delta\x1b[<0;1;1m",
++            15,
++            "",
++            id="mouse-sequence-is-zero-width",
++        ),
++    ],
++)
++def test_wrap_text_visible_width(body, width, initial_indent):
++    """``wrap_text`` of styled input produces the same line layout as
++    ``wrap_text`` of the ANSI-stripped input.
++
++    ANSI escape bytes must not count toward the width budget, whether they
++    appear in the body or in ``initial_indent``. Wrapping moves or drops
++    whitespace only: every escape sequence survives, in order.
++    """
++    styled = click.formatting.wrap_text(
++        body, width=width, initial_indent=initial_indent
++    )
++    plain = click.formatting.wrap_text(
++        strip_ansi(body), width=width, initial_indent=strip_ansi(initial_indent)
++    )
++
++    styled_visible = [strip_ansi(line) for line in styled.splitlines()]
++    assert styled_visible == plain.splitlines()
++    assert "".join(styled.split()) == "".join((initial_indent + body).split())
++
++
++@pytest.mark.parametrize(
++    ("text", "width", "expected"),
++    [
++        # A line breaks between words, never after a hyphen inside one.
++        pytest.param(
++            "Add --avoid-motorways to stay on country roads.",
++            20,
++            ["Add", "--avoid-motorways to", "stay on country", "roads."],
++            id="hyphenated-word",
++        ),
++        # A word wider than the line is not cut: it goes on a line of its own.
++        pytest.param(
++            "Visit Llanfairpwllgwyngyll in Wales.",
++            10,
++            ["Visit", "Llanfairpwllgwyngyll", "in Wales."],
++            id="long-word",
++        ),
++        # A styled word wider than the line stays whole with its escape
++        # sequences.
++        pytest.param(
++            "Visit \x1b[31mLlanfairpwllgwyngyll\x1b[0m in Wales.",
++            10,
++            ["Visit", "\x1b[31mLlanfairpwllgwyngyll\x1b[0m", "in Wales."],
++            id="styled-long-word",
++        ),
++    ],
++)
++def test_wrap_text_keeps_words_whole(text, width, expected):
++    """``wrap_text`` breaks lines between words only."""
++    assert click.formatting.wrap_text(text, width).splitlines() == expected
++
++
++def test_wrap_text_rejects_width_below_one():
++    """``wrap_text`` raises an error for a width that leaves no room for text."""
++    with pytest.raises(ValueError, match="invalid width 0"):
++        click.formatting.wrap_text("Rain in Paris.", 0)
++
++
++@pytest.mark.parametrize(
++    ("wrap", "expected"),
++    [
++        pytest.param(
++            lambda: click.formatting.wrap_text(
++                " rain", 5, initial_indent=" " * 8, subsequent_indent=" " * 8
++            ),
++            "        rain",
++            id="wrap_text",
++        ),
++    ],
++)
++def test_wrap_under_indent_wider_than_width_returns(wrap, expected):
++    """Text that starts with a space wraps under an indent wider than the width."""
++    result = []
++    # The standard library's TextWrapper loops forever on this input with
++    # ``break_long_words=True``, on Python 3.10 to 3.16. Run the call in a thread,
++    # so a regression fails the test instead of an infinite loop.
++    thread = threading.Thread(target=lambda: result.append(wrap()), daemon=True)
++    thread.start()
++    thread.join(timeout=5)
++    assert not thread.is_alive(), "wrapping did not return"
++    assert result == [expected]
++
++
++def test_write_usage_styled_prefix_keeps_arguments_on_one_line():
++    """End-to-end: a downstream-styled ``Usage:`` prefix should not split
++    the arguments across two lines.
++    """
++    styled_prefix = "\x1b[38;2;38;139;210m\x1b[1mUsage:\x1b[0m "
++
++    formatter = click.HelpFormatter(width=40)
++    formatter.write_usage("cli", "[OPTIONS] CITY", prefix=styled_prefix)
++    rendered = formatter.getvalue()
++
++    visible = strip_ansi(rendered)
++    assert visible == "Usage: cli [OPTIONS] CITY\n"
++
++
++@pytest.mark.parametrize(
++    ("formatter_kwargs", "current_indent", "prog", "args", "prefix", "expected"),
++    [
++        # The default prefix used to emit only a blank line because
++        # ``wrap_text("", initial_indent=usage_prefix)`` returned ``""`` and discarded
++        # the prefix.
++        pytest.param(
++            {},
++            0,
++            "Program",
++            "",
++            None,
++            "Usage: Program\n",
++            id="empty-args-default-prefix",
++        ),
++        # A caller-supplied prefix is preserved verbatim.
++        pytest.param(
++            {},
++            0,
++            "Program",
++            "",
++            "Run: ",
++            "Run: Program\n",
++            id="empty-args-custom-prefix",
++        ),
++        # ``current_indent`` is preserved even with no args to render.
++        pytest.param(
++            {},
++            4,
++            "Program",
++            "",
++            None,
++            "Usage: Program\n",
++            id="empty-args-indented",
++        ),
++        # Prog too long to share a line with args: the wrap branch must not
++        # emit a second line.
++        pytest.param(
++            {"width": 20},
++            0,
++            "VeryLongProgramName",
++            "",
++            None,
++            "Usage: VeryLongProgramName\n",
++            id="empty-args-long-prog",
++        ),
++        # With non-empty args, the separator space between prog and args is preserved.
++        pytest.param(
++            {},
++            0,
++            "Program",
++            "[OPTIONS]",
++            None,
++            "Usage: Program [OPTIONS]\n",
++            id="with-args-default-prefix",
++        ),
++    ],
++)
++def test_help_formatter_write_usage(
++    formatter_kwargs, current_indent, prog, args, prefix, expected
++):
++    """``HelpFormatter.write_usage`` renders a single usage line whose
++    trailing separator tracks whether ``args`` is non-empty.
++    """
++    f = click.HelpFormatter(**formatter_kwargs)
++    f.current_indent = current_indent
++    if prefix is None:
++        f.write_usage(prog, args)
++    else:
++        f.write_usage(prog, args, prefix=prefix)
++    assert f.getvalue() == expected
++
++
++def test_help_formatter_write_usage_without_args_styled_prefix():
++    """A downstream-styled prefix is preserved when ``args`` is empty:
++    the ANSI escape sequences survive, only the trailing separator is
++    removed.
++    """
++    styled_prefix = "\x1b[38;2;38;139;210m\x1b[1mUsage:\x1b[0m "
++    f = click.HelpFormatter()
++    f.write_usage("cli", prefix=styled_prefix)
++    rendered = f.getvalue()
++    assert strip_ansi(rendered) == "Usage: cli\n"
++    assert "\x1b[" in rendered
++
++
++@pytest.mark.parametrize(
++    ("width", "args", "expected"),
++    [
++        # A line breaks between option names, never after a hyphen inside one.
++        pytest.param(
++            65,
++            "--max-daily-temperature --min-nightly-temperature --wind-speed-unit"
++            " --rain-gauge-location --cloud-cover-percentage --sea-level-pressure"
++            " --snow-depth-threshold --dew-point-offset",
++            [
++                "Usage: forecast --max-daily-temperature --min-nightly-temperature",
++                "                --wind-speed-unit --rain-gauge-location",
++                "                --cloud-cover-percentage --sea-level-pressure",
++                "                --snow-depth-threshold --dew-point-offset",
++            ],
++            id="hyphenated-options",
++        ),
++        # An argument wider than the line is written whole on its own line,
++        # instead of being cut at a hyphen or between two letters.
++        pytest.param(
++            40,
++            "[OPTIONS] --minimum-nightly-temperature CITY",
++            [
++                "Usage: forecast [OPTIONS]",
++                "                --minimum-nightly-temperature",
++                "                CITY",
++            ],
++            id="argument-wider-than-line",
++        ),
++        # When the arguments go below the program name, each one stays whole
++        # too.
++        pytest.param(
++            16,
++            "[OPTIONS] --minimum-nightly-temperature CITY",
++            [
++                "Usage: forecast",
++                "           [OPTIONS]",
++                "           --minimum-nightly-temperature",
++                "           CITY",
++            ],
++            id="arguments-below-program-name",
++        ),
++    ],
++)
++def test_help_formatter_write_usage_keeps_arguments_whole(width, args, expected):
++    """``HelpFormatter.write_usage`` breaks lines between arguments only."""
++    f = click.HelpFormatter(width=width)
++    f.write_usage("forecast", args)
++    # Only line breaks are checked: the program name line can end with a space.
++    assert [line.rstrip() for line in f.getvalue().splitlines()] == expected
++
++
++@pytest.mark.parametrize(
++    "write",
++    [
++        pytest.param(lambda f, text: f.write_usage("forecast", text), id="write_usage"),
++        pytest.param(lambda f, text: f.write_text(text), id="write_text"),
++        pytest.param(lambda f, text: f.write_dl([("--city", text)]), id="write_dl"),
++    ],
++)
++def test_help_formatter_keeps_words_whole(write):
++    """Each ``HelpFormatter`` method that wraps text breaks lines between
++    words only.
++    """
++    words = "Add --avoid-motorways to visit Llanfairpwllgwyngyll by bus.".split()
++    f = click.HelpFormatter(width=15)
++    write(f, " ".join(words))
++    # The usage line and the definition list put a term before the words.
++    assert f.getvalue().split()[-len(words) :] == words
++
++
++@pytest.mark.parametrize(
++    ("command_kwargs", "expected_usage_line"),
++    [
++        # End-to-end regression: an empty ``options_metavar`` with no parameters used to
++        # render a blank usage line.
++        pytest.param(
++            {"options_metavar": ""},
++            "Usage: cli",
++            id="empty-options-metavar-no-params",
++        ),
++        # End-to-end regression: ``options_metavar=None`` is the documented
++        # way to suppress the ``[OPTIONS]`` slot entirely.
++        pytest.param(
++            {"options_metavar": None},
++            "Usage: cli",
++            id="none-options-metavar-no-params",
++        ),
++    ],
++)
++def test_command_write_usage_no_args(runner, command_kwargs, expected_usage_line):
++    """End-to-end: a command with no parameters and an empty or absent
++    ``options_metavar`` renders a usage line with just the program name,
++    no trailing space.
++    """
++    cli = click.Command("cli", **command_kwargs)
++    result = runner.invoke(cli, ["--help"])
++    assert result.output.splitlines()[0] == expected_usage_line
+--- a/src/click/_textwrap.py
++++ b/src/click/_textwrap.py
+@@ -1,188 +1,130 @@
+-from __future__ import annotations
+-
+-import collections.abc as cabc
+-import textwrap
+-from contextlib import contextmanager
+-
+-from ._compat import _ansi_re
+-from ._compat import term_len
+-
+-
+-def _truncate_visible(text: str, n: int) -> str:
+-    """Return the longest prefix of ``text`` containing at most ``n`` visible
+-    characters.
+-
+-    ANSI escape sequences inside the prefix are kept intact and do not count
+-    toward the visible width. A cut is never placed inside an escape sequence.
+-    """
+-    if n <= 0:
+-        return ""
+-
+-    visible = 0
+-    i = 0
+-    cut = 0
+-    end = len(text)
+-    while i < end:
+-        m = _ansi_re.match(text, i)
+-        if m is not None:
+-            i = m.end()
+-            continue
+-        visible += 1
+-        i += 1
+-        cut = i
+-        if visible >= n:
+-            break
+-    return text[:cut]
+-
+-
+-class TextWrapper(textwrap.TextWrapper):
+-    """``textwrap.TextWrapper`` variant that measures widths by visible
+-    character count.
+-
+-    ANSI escape sequences embedded in chunks, indents, or the placeholder are
+-    excluded from the width budget. Without this, styled help text (a styled
+-    ``Usage:`` prefix, a colorized option name, ...) would be wrapped earlier
+-    than its visible length warrants and tokens would split mid-word.
+-    """
+-
+-    def _handle_long_word(
+-        self,
+-        reversed_chunks: list[str],
+-        cur_line: list[str],
+-        cur_len: int,
+-        width: int,
+-    ) -> None:
+-        space_left = max(width - cur_len, 1)
+-
+-        if self.break_long_words:
+-            last = reversed_chunks[-1]
+-            cut = _truncate_visible(last, space_left)
+-            res = last[len(cut) :]
+-            cur_line.append(cut)
+-            reversed_chunks[-1] = res
+-        elif not cur_line:
+-            cur_line.append(reversed_chunks.pop())
+-
+-    def _wrap_chunks(self, chunks: list[str]) -> list[str]:
+-        """Wrap chunks counting widths in visible characters.
+-
+-        Mirrors the algorithm of :meth:`textwrap.TextWrapper._wrap_chunks`
+-        with every width measurement routed through
+-        :func:`click._compat.term_len` instead of :func:`len`, so ANSI escape
+-        bytes in chunks, indents, or the placeholder do not inflate the count.
+-
+-        .. seealso::
+-            :class:`textwrap.TextWrapper` in the Python standard library documentation:
+-            https://docs.python.org/3/library/textwrap.html#textwrap.TextWrapper
+-
+-            Reference implementation in CPython:
+-            https://github.com/python/cpython/blob/main/Lib/textwrap.py
+-        """
+-        lines: list[str] = []
+-        if self.width <= 0:
+-            raise ValueError(f"invalid width {self.width!r} (must be > 0)")
+-        if self.max_lines is not None:
+-            if self.max_lines > 1:
+-                indent = self.subsequent_indent
+-            else:
+-                indent = self.initial_indent
+-            if term_len(indent) + term_len(self.placeholder.lstrip()) > self.width:
+-                raise ValueError("placeholder too large for max width")
+-
+-        chunks.reverse()
+-
+-        while chunks:
+-            cur_line: list[str] = []
+-            cur_len = 0
+-
+-            if lines:
+-                indent = self.subsequent_indent
+-            else:
+-                indent = self.initial_indent
+-
+-            width = self.width - term_len(indent)
+-
+-            if self.drop_whitespace and chunks[-1].strip() == "" and lines:
+-                del chunks[-1]
+-
+-            while chunks:
+-                n = term_len(chunks[-1])
+-
+-                if cur_len + n <= width:
+-                    cur_line.append(chunks.pop())
+-                    cur_len += n
+-
+-                else:
+-                    break
+-
+-            if chunks and term_len(chunks[-1]) > width:
+-                self._handle_long_word(chunks, cur_line, cur_len, width)
+-                cur_len = sum(map(term_len, cur_line))
+-
+-            if self.drop_whitespace and cur_line and cur_line[-1].strip() == "":
+-                cur_len -= term_len(cur_line[-1])
+-                del cur_line[-1]
+-
+-            if cur_line:
+-                if (
+-                    self.max_lines is None
+-                    or len(lines) + 1 < self.max_lines
+-                    or (
+-                        not chunks
+-                        or self.drop_whitespace
+-                        and len(chunks) == 1
+-                        and not chunks[0].strip()
+-                    )
+-                    and cur_len <= width
+-                ):
+-                    lines.append(indent + "".join(cur_line))
+-                else:
+-                    while cur_line:
+-                        if (
+-                            cur_line[-1].strip()
+-                            and cur_len + term_len(self.placeholder) <= width
+-                        ):
+-                            cur_line.append(self.placeholder)
+-                            lines.append(indent + "".join(cur_line))
+-                            break
+-                        cur_len -= term_len(cur_line[-1])
+-                        del cur_line[-1]
+-                    else:
+-                        if lines:
+-                            prev_line = lines[-1].rstrip()
+-                            if (
+-                                term_len(prev_line) + term_len(self.placeholder)
+-                                <= self.width
+-                            ):
+-                                lines[-1] = prev_line + self.placeholder
+-                                break
+-                        lines.append(indent + self.placeholder.lstrip())
+-                    break
+-
+-        return lines
+-
+-    @contextmanager
+-    def extra_indent(self, indent: str) -> cabc.Iterator[None]:
+-        old_initial_indent = self.initial_indent
+-        old_subsequent_indent = self.subsequent_indent
+-        self.initial_indent += indent
+-        self.subsequent_indent += indent
+-
+-        try:
+-            yield
+-        finally:
+-            self.initial_indent = old_initial_indent
+-            self.subsequent_indent = old_subsequent_indent
+-
+-    def indent_only(self, text: str) -> str:
+-        rv = []
+-
+-        for idx, line in enumerate(text.splitlines()):
+-            indent = self.initial_indent
+-
+-            if idx > 0:
+-                indent = self.subsequent_indent
+-
+-            rv.append(f"{indent}{line}")
+-
+-        return "\n".join(rv)
++from __future__ import annotations
++
++import collections.abc as cabc
++import textwrap
++from contextlib import contextmanager
++
++from ._compat import _ansi_re
++from ._compat import term_len
++
++
++def _truncate_visible(text: str, n: int) -> str:
++    """Return the longest prefix of ``text`` containing at most ``n`` visible
++    characters.
++
++    ANSI escape sequences inside the prefix are kept intact and do not count
++    toward the visible width. A cut is never placed inside an escape sequence.
++    """
++    if n <= 0:
++        return ""
++
++    visible = 0
++    i = 0
++    cut = 0
++    end = len(text)
++    while i < end:
++        m = _ansi_re.match(text, i)
++        if m is not None:
++            i = m.end()
++            continue
++        visible += 1
++        i += 1
++        cut = i
++        if visible >= n:
++            break
++    return text[:cut]
++
++
++class TextWrapper(textwrap.TextWrapper):
++    """``textwrap.TextWrapper`` variant that measures widths by visible
++    character count.
++
++    ANSI escape sequences embedded in chunks or indents are excluded from the
++    width budget. Without this, styled help text (a styled ``Usage:`` prefix,
++    a colorized option name, ...) would be wrapped earlier than its visible
++    length warrants.
++    """
++
++    def _wrap_chunks(self, chunks: list[str]) -> list[str]:
++        """Wrap chunks counting widths in visible characters.
++
++        Mirrors the algorithm of :meth:`textwrap.TextWrapper._wrap_chunks`
++        with every width measurement routed through
++        :func:`click._compat.term_len` instead of :func:`len`, so ANSI escape
++        bytes in chunks or indents do not inflate the count. ``max_lines`` is
++        not supported, because :func:`~click.formatting.wrap_text` never sets
++        it.
++
++        .. seealso::
++            :class:`textwrap.TextWrapper` in the Python standard library documentation:
++            https://docs.python.org/3/library/textwrap.html#textwrap.TextWrapper
++
++            Reference implementation in CPython:
++            https://github.com/python/cpython/blob/main/Lib/textwrap.py
++        """
++        lines: list[str] = []
++        if self.width <= 0:
++            raise ValueError(f"invalid width {self.width!r} (must be > 0)")
++
++        chunks.reverse()
++
++        while chunks:
++            cur_line: list[str] = []
++            cur_len = 0
++
++            if lines:
++                indent = self.subsequent_indent
++            else:
++                indent = self.initial_indent
++
++            width = self.width - term_len(indent)
++
++            if self.drop_whitespace and chunks[-1].strip() == "" and lines:
++                del chunks[-1]
++
++            while chunks:
++                n = term_len(chunks[-1])
++
++                if cur_len + n <= width:
++                    cur_line.append(chunks.pop())
++                    cur_len += n
++
++                else:
++                    break
++
++            if chunks and term_len(chunks[-1]) > width:
++                self._handle_long_word(chunks, cur_line, cur_len, width)
++
++            if self.drop_whitespace and cur_line and cur_line[-1].strip() == "":
++                del cur_line[-1]
++
++            if cur_line:
++                lines.append(indent + "".join(cur_line))
++
++        return lines
++
++    @contextmanager
++    def extra_indent(self, indent: str) -> cabc.Iterator[None]:
++        old_initial_indent = self.initial_indent
++        old_subsequent_indent = self.subsequent_indent
++        self.initial_indent += indent
++        self.subsequent_indent += indent
++
++        try:
++            yield
++        finally:
++            self.initial_indent = old_initial_indent
++            self.subsequent_indent = old_subsequent_indent
++
++    def indent_only(self, text: str) -> str:
++        rv = []
++
++        for idx, line in enumerate(text.splitlines()):
++            indent = self.initial_indent
++
++            if idx > 0:
++                indent = self.subsequent_indent
++
++            rv.append(f"{indent}{line}")
++
++        return "\n".join(rv)
+--- a/src/click/formatting.py
++++ b/src/click/formatting.py
+@@ -1,320 +1,329 @@
+-from __future__ import annotations
+-
+-import collections.abc as cabc
+-from contextlib import contextmanager
+-from gettext import gettext as _
+-
+-from ._compat import term_len
+-from .parser import _split_opt
+-
+-# Can force a width.  This is used by the test system
+-FORCED_WIDTH: int | None = None
+-
+-
+-def measure_table(rows: cabc.Iterable[tuple[str, str]]) -> tuple[int, ...]:
+-    widths: dict[int, int] = {}
+-
+-    for row in rows:
+-        for idx, col in enumerate(row):
+-            widths[idx] = max(widths.get(idx, 0), term_len(col))
+-
+-    return tuple(y for x, y in sorted(widths.items()))
+-
+-
+-def iter_rows(
+-    rows: cabc.Iterable[tuple[str, str]], col_count: int
+-) -> cabc.Iterator[tuple[str, ...]]:
+-    for row in rows:
+-        yield row + ("",) * (col_count - len(row))
+-
+-
+-def wrap_text(
+-    text: str,
+-    width: int = 78,
+-    initial_indent: str = "",
+-    subsequent_indent: str = "",
+-    preserve_paragraphs: bool = False,
+-) -> str:
+-    """A helper function that intelligently wraps text.  By default, it
+-    assumes that it operates on a single paragraph of text but if the
+-    `preserve_paragraphs` parameter is provided it will intelligently
+-    handle paragraphs (defined by two empty lines).
+-
+-    If paragraphs are handled, a paragraph can be prefixed with an empty
+-    line containing the ``\\b`` character (``\\x08``) to indicate that
+-    no rewrapping should happen in that block.
+-
+-    :param text: the text that should be rewrapped.
+-    :param width: the maximum width for the text.
+-    :param initial_indent: the initial indent that should be placed on the
+-                           first line as a string.
+-    :param subsequent_indent: the indent string that should be placed on
+-                              each consecutive line.
+-    :param preserve_paragraphs: if this flag is set then the wrapping will
+-                                intelligently handle paragraphs.
+-
+-    .. versionchanged:: 8.4.0
+-        Width is measured in visible characters. ANSI escape sequences in
+-        ``text``, ``initial_indent``, or ``subsequent_indent`` no longer
+-        count toward the width budget, so styled input wraps based on what
+-        the user sees instead of raw byte length.
+-    """
+-    from ._textwrap import TextWrapper
+-
+-    text = text.expandtabs()
+-    wrapper = TextWrapper(
+-        width,
+-        initial_indent=initial_indent,
+-        subsequent_indent=subsequent_indent,
+-        replace_whitespace=False,
+-    )
+-    if not preserve_paragraphs:
+-        return wrapper.fill(text)
+-
+-    p: list[tuple[int, bool, str]] = []
+-    buf: list[str] = []
+-    indent = None
+-
+-    def _flush_par() -> None:
+-        if not buf:
+-            return
+-        if buf[0].strip() == "\b":
+-            p.append((indent or 0, True, "\n".join(buf[1:])))
+-        else:
+-            p.append((indent or 0, False, " ".join(buf)))
+-        del buf[:]
+-
+-    for line in text.splitlines():
+-        if not line:
+-            _flush_par()
+-            indent = None
+-        else:
+-            if indent is None:
+-                orig_len = term_len(line)
+-                line = line.lstrip()
+-                indent = orig_len - term_len(line)
+-            buf.append(line)
+-    _flush_par()
+-
+-    rv = []
+-    for indent, raw, text in p:
+-        with wrapper.extra_indent(" " * indent):
+-            if raw:
+-                rv.append(wrapper.indent_only(text))
+-            else:
+-                rv.append(wrapper.fill(text))
+-
+-    return "\n\n".join(rv)
+-
+-
+-class HelpFormatter:
+-    """This class helps with formatting text-based help pages.  It's
+-    usually just needed for very special internal cases, but it's also
+-    exposed so that developers can write their own fancy outputs.
+-
+-    At present, it always writes into memory.
+-
+-    :param indent_increment: the additional increment for each level.
+-    :param width: the width for the text.  This defaults to the terminal
+-                  width clamped to a maximum of 78.
+-    """
+-
+-    indent_increment: int
+-    width: int
+-    current_indent: int
+-    buffer: list[str]
+-
+-    def __init__(
+-        self,
+-        indent_increment: int = 2,
+-        width: int | None = None,
+-        max_width: int | None = None,
+-    ) -> None:
+-        self.indent_increment = indent_increment
+-        if max_width is None:
+-            max_width = 80
+-        if width is None:
+-            import shutil
+-
+-            width = FORCED_WIDTH
+-            if width is None:
+-                width = max(min(shutil.get_terminal_size().columns, max_width) - 2, 50)
+-        self.width = width
+-        self.current_indent = 0
+-        self.buffer = []
+-
+-    def write(self, string: str) -> None:
+-        """Writes a unicode string into the internal buffer."""
+-        self.buffer.append(string)
+-
+-    def indent(self) -> None:
+-        """Increases the indentation."""
+-        self.current_indent += self.indent_increment
+-
+-    def dedent(self) -> None:
+-        """Decreases the indentation."""
+-        self.current_indent -= self.indent_increment
+-
+-    def write_usage(self, prog: str, args: str = "", prefix: str | None = None) -> None:
+-        """Writes a usage line into the buffer.
+-
+-        :param prog: the program name.
+-        :param args: whitespace separated list of arguments.
+-        :param prefix: The prefix for the first line. Defaults to
+-            ``"Usage: "``.
+-        """
+-        if prefix is None:
+-            prefix = "{usage} ".format(usage=_("Usage:"))
+-
+-        usage_prefix = f"{prefix:>{self.current_indent}}{prog} "
+-        text_width = self.width - self.current_indent
+-
+-        if not args:
+-            # Without args, the prefix's trailing space and the wrap_text
+-            # call that would normally place args on the line are both
+-            # unnecessary. Emit just the prefix line.
+-            self.write(usage_prefix.rstrip(" "))
+-            self.write("\n")
+-            return
+-
+-        if text_width >= (term_len(usage_prefix) + 20):
+-            # The arguments will fit to the right of the prefix.
+-            indent = " " * term_len(usage_prefix)
+-            self.write(
+-                wrap_text(
+-                    args,
+-                    text_width,
+-                    initial_indent=usage_prefix,
+-                    subsequent_indent=indent,
+-                )
+-            )
+-        else:
+-            # The prefix is too long, put the arguments on the next line.
+-            self.write(usage_prefix)
+-            self.write("\n")
+-            indent = " " * (max(self.current_indent, term_len(prefix)) + 4)
+-            self.write(
+-                wrap_text(
+-                    args, text_width, initial_indent=indent, subsequent_indent=indent
+-                )
+-            )
+-
+-        self.write("\n")
+-
+-    def write_heading(self, heading: str) -> None:
+-        """Writes a heading into the buffer."""
+-        self.write(f"{'':>{self.current_indent}}{heading}:\n")
+-
+-    def write_paragraph(self) -> None:
+-        """Writes a paragraph into the buffer."""
+-        if self.buffer:
+-            self.write("\n")
+-
+-    def write_text(self, text: str) -> None:
+-        """Writes re-indented text into the buffer.  This rewraps and
+-        preserves paragraphs.
+-        """
+-        indent = " " * self.current_indent
+-        self.write(
+-            wrap_text(
+-                text,
+-                self.width,
+-                initial_indent=indent,
+-                subsequent_indent=indent,
+-                preserve_paragraphs=True,
+-            )
+-        )
+-        self.write("\n")
+-
+-    def write_dl(
+-        self,
+-        rows: cabc.Iterable[tuple[str, str]],
+-        col_max: int = 30,
+-        col_spacing: int = 2,
+-    ) -> None:
+-        """Writes a definition list into the buffer.  This is how options
+-        and commands are usually formatted.
+-
+-        :param rows: a list of two item tuples for the terms and values.
+-        :param col_max: the maximum width of the first column.
+-        :param col_spacing: the number of spaces between the first and
+-                            second column.
+-        """
+-        rows = list(rows)
+-        widths = measure_table(rows)
+-        if len(widths) != 2:
+-            raise TypeError("Expected two columns for definition list")
+-
+-        first_col = min(widths[0], col_max) + col_spacing
+-
+-        for first, second in iter_rows(rows, len(widths)):
+-            self.write(f"{'':>{self.current_indent}}{first}")
+-            if not second:
+-                self.write("\n")
+-                continue
+-            if term_len(first) <= first_col - col_spacing:
+-                self.write(" " * (first_col - term_len(first)))
+-            else:
+-                self.write("\n")
+-                self.write(" " * (first_col + self.current_indent))
+-
+-            text_width = max(self.width - first_col - 2, 10)
+-            wrapped_text = wrap_text(second, text_width, preserve_paragraphs=True)
+-            lines = wrapped_text.splitlines()
+-
+-            if lines:
+-                self.write(f"{lines[0]}\n")
+-
+-                for line in lines[1:]:
+-                    self.write(f"{'':>{first_col + self.current_indent}}{line}\n")
+-            else:
+-                self.write("\n")
+-
+-    @contextmanager
+-    def section(self, name: str) -> cabc.Generator[None]:
+-        """Helpful context manager that writes a paragraph, a heading,
+-        and the indents.
+-
+-        :param name: the section name that is written as heading.
+-        """
+-        self.write_paragraph()
+-        self.write_heading(name)
+-        self.indent()
+-        try:
+-            yield
+-        finally:
+-            self.dedent()
+-
+-    @contextmanager
+-    def indentation(self) -> cabc.Generator[None]:
+-        """A context manager that increases the indentation."""
+-        self.indent()
+-        try:
+-            yield
+-        finally:
+-            self.dedent()
+-
+-    def getvalue(self) -> str:
+-        """Returns the buffer contents."""
+-        return "".join(self.buffer)
+-
+-
+-def join_options(options: cabc.Iterable[str]) -> tuple[str, bool]:
+-    """Given a list of option strings this joins them in the most appropriate
+-    way and returns them in the form ``(formatted_string,
+-    any_prefix_is_slash)`` where the second item in the tuple is a flag that
+-    indicates if any of the option prefixes was a slash.
+-    """
+-    rv = []
+-    any_prefix_is_slash = False
+-
+-    for opt in options:
+-        prefix = _split_opt(opt)[0]
+-
+-        if prefix == "/":
+-            any_prefix_is_slash = True
+-
+-        rv.append((len(prefix), opt))
+-
+-    rv.sort(key=lambda x: x[0])
+-    return ", ".join(x[1] for x in rv), any_prefix_is_slash
++from __future__ import annotations
++
++import collections.abc as cabc
++from contextlib import contextmanager
++from gettext import gettext as _
++
++from ._compat import term_len
++from .parser import _split_opt
++
++# Can force a width.  This is used by the test system
++FORCED_WIDTH: int | None = None
++
++
++def measure_table(rows: cabc.Iterable[tuple[str, str]]) -> tuple[int, ...]:
++    widths: dict[int, int] = {}
++
++    for row in rows:
++        for idx, col in enumerate(row):
++            widths[idx] = max(widths.get(idx, 0), term_len(col))
++
++    return tuple(y for x, y in sorted(widths.items()))
++
++
++def iter_rows(
++    rows: cabc.Iterable[tuple[str, str]], col_count: int
++) -> cabc.Iterator[tuple[str, ...]]:
++    for row in rows:
++        yield row + ("",) * (col_count - len(row))
++
++
++def wrap_text(
++    text: str,
++    width: int = 78,
++    initial_indent: str = "",
++    subsequent_indent: str = "",
++    preserve_paragraphs: bool = False,
++) -> str:
++    """A helper function that intelligently wraps text.  By default, it
++    assumes that it operates on a single paragraph of text but if the
++    `preserve_paragraphs` parameter is provided it will intelligently
++    handle paragraphs (defined by two empty lines).
++
++    If paragraphs are handled, a paragraph can be prefixed with an empty
++    line containing the ``\\b`` character (``\\x08``) to indicate that
++    no rewrapping should happen in that block.
++
++    :param text: the text that should be rewrapped.
++    :param width: the maximum width for the text. A word wider than that is not cut, and
++                  goes on a line of its own.
++    :param initial_indent: the initial indent that should be placed on the
++                           first line as a string.
++    :param subsequent_indent: the indent string that should be placed on
++                              each consecutive line.
++    :param preserve_paragraphs: if this flag is set then the wrapping will
++                                intelligently handle paragraphs.
++
++    .. versionchanged:: 8.6.0
++        Lines no longer break within a hyphenated word or a long word. A word
++        wider than ``width`` goes on a line of its own.
++
++    .. versionchanged:: 8.4.0
++        Width is measured in visible characters. ANSI escape sequences in
++        ``text``, ``initial_indent``, or ``subsequent_indent`` no longer
++        count toward the width budget, so styled input wraps based on what
++        the user sees instead of raw byte length.
++    """
++    from ._textwrap import TextWrapper
++
++    text = text.expandtabs()
++    # Lines break between words only. A break after a hyphen or inside a long
++    # word would show one term, like an option name, as two.
++    wrapper = TextWrapper(
++        width,
++        initial_indent=initial_indent,
++        subsequent_indent=subsequent_indent,
++        replace_whitespace=False,
++        break_on_hyphens=False,
++        break_long_words=False,
++    )
++    if not preserve_paragraphs:
++        return wrapper.fill(text)
++
++    p: list[tuple[int, bool, str]] = []
++    buf: list[str] = []
++    indent = None
++
++    def _flush_par() -> None:
++        if not buf:
++            return
++        if buf[0].strip() == "\b":
++            p.append((indent or 0, True, "\n".join(buf[1:])))
++        else:
++            p.append((indent or 0, False, " ".join(buf)))
++        del buf[:]
++
++    for line in text.splitlines():
++        if not line:
++            _flush_par()
++            indent = None
++        else:
++            if indent is None:
++                orig_len = term_len(line)
++                line = line.lstrip()
++                indent = orig_len - term_len(line)
++            buf.append(line)
++    _flush_par()
++
++    rv = []
++    for indent, raw, text in p:
++        with wrapper.extra_indent(" " * indent):
++            if raw:
++                rv.append(wrapper.indent_only(text))
++            else:
++                rv.append(wrapper.fill(text))
++
++    return "\n\n".join(rv)
++
++
++class HelpFormatter:
++    """This class helps with formatting text-based help pages.  It's
++    usually just needed for very special internal cases, but it's also
++    exposed so that developers can write their own fancy outputs.
++
++    At present, it always writes into memory.
++
++    :param indent_increment: the additional increment for each level.
++    :param width: the width for the text.  This defaults to the terminal
++                  width clamped to a maximum of 78.
++    """
++
++    indent_increment: int
++    width: int
++    current_indent: int
++    buffer: list[str]
++
++    def __init__(
++        self,
++        indent_increment: int = 2,
++        width: int | None = None,
++        max_width: int | None = None,
++    ) -> None:
++        self.indent_increment = indent_increment
++        if max_width is None:
++            max_width = 80
++        if width is None:
++            import shutil
++
++            width = FORCED_WIDTH
++            if width is None:
++                width = max(min(shutil.get_terminal_size().columns, max_width) - 2, 50)
++        self.width = width
++        self.current_indent = 0
++        self.buffer = []
++
++    def write(self, string: str) -> None:
++        """Writes a unicode string into the internal buffer."""
++        self.buffer.append(string)
++
++    def indent(self) -> None:
++        """Increases the indentation."""
++        self.current_indent += self.indent_increment
++
++    def dedent(self) -> None:
++        """Decreases the indentation."""
++        self.current_indent -= self.indent_increment
++
++    def write_usage(self, prog: str, args: str = "", prefix: str | None = None) -> None:
++        """Writes a usage line into the buffer.
++
++        :param prog: the program name.
++        :param args: whitespace separated list of arguments.
++        :param prefix: The prefix for the first line. Defaults to
++            ``"Usage: "``.
++        """
++        if prefix is None:
++            prefix = "{usage} ".format(usage=_("Usage:"))
++
++        usage_prefix = f"{prefix:>{self.current_indent}}{prog} "
++        text_width = self.width - self.current_indent
++
++        if not args:
++            # Without args, the prefix's trailing space and the wrap_text
++            # call that would normally place args on the line are both
++            # unnecessary. Emit just the prefix line.
++            self.write(usage_prefix.rstrip(" "))
++            self.write("\n")
++            return
++
++        if text_width >= (term_len(usage_prefix) + 20):
++            # The arguments will fit to the right of the prefix.
++            indent = " " * term_len(usage_prefix)
++            self.write(
++                wrap_text(
++                    args,
++                    text_width,
++                    initial_indent=usage_prefix,
++                    subsequent_indent=indent,
++                )
++            )
++        else:
++            # The prefix is too long, put the arguments on the next line.
++            self.write(usage_prefix)
++            self.write("\n")
++            indent = " " * (max(self.current_indent, term_len(prefix)) + 4)
++            self.write(
++                wrap_text(
++                    args, text_width, initial_indent=indent, subsequent_indent=indent
++                )
++            )
++
++        self.write("\n")
++
++    def write_heading(self, heading: str) -> None:
++        """Writes a heading into the buffer."""
++        self.write(f"{'':>{self.current_indent}}{heading}:\n")
++
++    def write_paragraph(self) -> None:
++        """Writes a paragraph into the buffer."""
++        if self.buffer:
++            self.write("\n")
++
++    def write_text(self, text: str) -> None:
++        """Writes re-indented text into the buffer.  This rewraps and
++        preserves paragraphs.
++        """
++        indent = " " * self.current_indent
++        self.write(
++            wrap_text(
++                text,
++                self.width,
++                initial_indent=indent,
++                subsequent_indent=indent,
++                preserve_paragraphs=True,
++            )
++        )
++        self.write("\n")
++
++    def write_dl(
++        self,
++        rows: cabc.Iterable[tuple[str, str]],
++        col_max: int = 30,
++        col_spacing: int = 2,
++    ) -> None:
++        """Writes a definition list into the buffer.  This is how options
++        and commands are usually formatted.
++
++        :param rows: a list of two item tuples for the terms and values.
++        :param col_max: the maximum width of the first column.
++        :param col_spacing: the number of spaces between the first and
++                            second column.
++        """
++        rows = list(rows)
++        widths = measure_table(rows)
++        if len(widths) != 2:
++            raise TypeError("Expected two columns for definition list")
++
++        first_col = min(widths[0], col_max) + col_spacing
++
++        for first, second in iter_rows(rows, len(widths)):
++            self.write(f"{'':>{self.current_indent}}{first}")
++            if not second:
++                self.write("\n")
++                continue
++            if term_len(first) <= first_col - col_spacing:
++                self.write(" " * (first_col - term_len(first)))
++            else:
++                self.write("\n")
++                self.write(" " * (first_col + self.current_indent))
++
++            text_width = max(self.width - first_col - 2, 10)
++            wrapped_text = wrap_text(second, text_width, preserve_paragraphs=True)
++            lines = wrapped_text.splitlines()
++
++            if lines:
++                self.write(f"{lines[0]}\n")
++
++                for line in lines[1:]:
++                    self.write(f"{'':>{first_col + self.current_indent}}{line}\n")
++            else:
++                self.write("\n")
++
++    @contextmanager
++    def section(self, name: str) -> cabc.Generator[None]:
++        """Helpful context manager that writes a paragraph, a heading,
++        and the indents.
++
++        :param name: the section name that is written as heading.
++        """
++        self.write_paragraph()
++        self.write_heading(name)
++        self.indent()
++        try:
++            yield
++        finally:
++            self.dedent()
++
++    @contextmanager
++    def indentation(self) -> cabc.Generator[None]:
++        """A context manager that increases the indentation."""
++        self.indent()
++        try:
++            yield
++        finally:
++            self.dedent()
++
++    def getvalue(self) -> str:
++        """Returns the buffer contents."""
++        return "".join(self.buffer)
++
++
++def join_options(options: cabc.Iterable[str]) -> tuple[str, bool]:
++    """Given a list of option strings this joins them in the most appropriate
++    way and returns them in the form ``(formatted_string,
++    any_prefix_is_slash)`` where the second item in the tuple is a flag that
++    indicates if any of the option prefixes was a slash.
++    """
++    rv = []
++    any_prefix_is_slash = False
++
++    for opt in options:
++        prefix = _split_opt(opt)[0]
++
++        if prefix == "/":
++            any_prefix_is_slash = True
++
++        rv.append((len(prefix), opt))
++
++    rv.sort(key=lambda x: x[0])
++    return ", ".join(x[1] for x in rv), any_prefix_is_slash

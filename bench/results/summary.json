@@ -1,0 +1,241 @@
+{
+  "generated_at": "2026-12-20T21:28:59.789766+00:00",
+  "protocol": {
+    "rounds": 2,
+    "worker_model_default": "opencode/deepseek-v4.1-flash-free",
+    "escalate_model": "opencode/big-pickle",
+    "planner_model": "opencode/deepseek-v4.1-flash-free",
+    "pricing": "all models free ($0.00 billed); token counts still reported",
+    "resolved_definition": "final tree passes repo tests AND the PR's held-out tests injected at grade time"
+  },
+  "aggregate": {
+    "arms": {
+      "baseline": {
+        "n": 2,
+        "resolved": 1,
+        "resolved_rate": 0.5,
+        "hidden_pass": 1,
+        "repo_pass": 2,
+        "mean_worker_attempts": 2.0,
+        "mean_worker_calls": 54.5,
+        "mean_planner_calls": 0.0,
+        "mean_all_calls": 54.5,
+        "mean_worker_elapsed_s": 379.75,
+        "mean_planner_elapsed_s": 0.0,
+        "mean_wall_elapsed_s": 382.54,
+        "total_tokens": {
+          "input": 174490,
+          "output": 10525,
+          "reasoning": 150647,
+          "cache_read": 2125312,
+          "cache_write": 0,
+          "in_total": 2299802,
+          "out_total": 161172
+        },
+        "total_cost_usd": 0.131462
+      },
+      "orchestrate": {
+        "n": 2,
+        "resolved": 0,
+        "resolved_rate": 0.0,
+        "hidden_pass": 0,
+        "repo_pass": 2,
+        "mean_worker_attempts": 1.0,
+        "mean_worker_calls": 21.5,
+        "mean_planner_calls": 11.0,
+        "mean_all_calls": 32.5,
+        "mean_worker_elapsed_s": 125.62,
+        "mean_planner_elapsed_s": 49.44,
+        "mean_wall_elapsed_s": 178.55,
+        "total_tokens": {
+          "input": 151071,
+          "output": 8226,
+          "reasoning": 62307,
+          "cache_read": 622144,
+          "cache_write": 0,
+          "in_total": 773215,
+          "out_total": 70533
+        },
+        "total_cost_usd": 0.086088
+      }
+    },
+    "resolved_rate_delta_pp": -50.0,
+    "paired": [
+      {
+        "task": "attrs-1592",
+        "baseline": false,
+        "orchestrate": false,
+        "delta": 0
+      },
+      {
+        "task": "click-3902",
+        "baseline": true,
+        "orchestrate": false,
+        "delta": -1
+      }
+    ]
+  },
+  "tasks": [
+    {
+      "task": "attrs-1592",
+      "title": "Make on_setattr hooks accept generators",
+      "arms": {
+        "baseline": {
+          "resolved": false,
+          "status": "runner_error",
+          "hidden_pass": false,
+          "repo_pass": true,
+          "worker_attempts": 2,
+          "worker_escalations": 1,
+          "worker_calls": 70,
+          "planner_calls": 0,
+          "all_calls": 70,
+          "worker_elapsed_s": 557.9,
+          "planner_elapsed_s": 0,
+          "wall_elapsed_s": 560.28,
+          "all_tokens": {
+            "input": 110172,
+            "output": 6845,
+            "reasoning": 109181,
+            "cache_read": 1332992,
+            "cache_write": 0,
+            "in_total": 1443164,
+            "out_total": 116026
+          },
+          "changed_files": 1,
+          "changed_lines": 1,
+          "hidden": "38 pass, 8 fail, 1 xfail",
+          "combined": "1423 pass, 8 fail, 10 skip, 2 xfail",
+          "plan_tasks": 1
+        },
+        "orchestrate": {
+          "resolved": false,
+          "status": "planner_failed",
+          "hidden_pass": false,
+          "repo_pass": true,
+          "worker_attempts": 0,
+          "worker_escalations": 0,
+          "worker_calls": 0,
+          "planner_calls": 12,
+          "all_calls": 12,
+          "worker_elapsed_s": 0,
+          "planner_elapsed_s": 56.33,
+          "wall_elapsed_s": 59.11,
+          "all_tokens": {
+            "input": 61378,
+            "output": 1403,
+            "reasoning": 8552,
+            "cache_read": 97728,
+            "cache_write": 0,
+            "in_total": 159106,
+            "out_total": 9955
+          },
+          "changed_files": 0,
+          "changed_lines": 0,
+          "hidden": "38 pass, 8 fail, 1 xfail",
+          "combined": "1423 pass, 8 fail, 10 skip, 2 xfail",
+          "plan_tasks": 0
+        }
+      },
+      "plan": null
+    },
+    {
+      "task": "click-3902",
+      "title": "Help pages no longer break a line within a hyphenated word",
+      "arms": {
+        "baseline": {
+          "resolved": true,
+          "status": "runner_error",
+          "hidden_pass": true,
+          "repo_pass": true,
+          "worker_attempts": 2,
+          "worker_escalations": 1,
+          "worker_calls": 39,
+          "planner_calls": 0,
+          "all_calls": 39,
+          "worker_elapsed_s": 201.61,
+          "planner_elapsed_s": 0,
+          "wall_elapsed_s": 204.8,
+          "all_tokens": {
+            "input": 64318,
+            "output": 3680,
+            "reasoning": 41466,
+            "cache_read": 792320,
+            "cache_write": 0,
+            "in_total": 856638,
+            "out_total": 45146
+          },
+          "changed_files": 7,
+          "changed_lines": 3030,
+          "hidden": "47 pass",
+          "combined": "2584 pass, 109 skip, 1 xfail, 31001 deselect",
+          "plan_tasks": 1
+        },
+        "orchestrate": {
+          "resolved": false,
+          "status": "runner_error",
+          "hidden_pass": false,
+          "repo_pass": true,
+          "worker_attempts": 2,
+          "worker_escalations": 1,
+          "worker_calls": 43,
+          "planner_calls": 10,
+          "all_calls": 53,
+          "worker_elapsed_s": 251.24,
+          "planner_elapsed_s": 42.55,
+          "wall_elapsed_s": 297.98,
+          "all_tokens": {
+            "input": 89693,
+            "output": 6823,
+            "reasoning": 53755,
+            "cache_read": 524416,
+            "cache_write": 0,
+            "in_total": 614109,
+            "out_total": 60578
+          },
+          "changed_files": 2,
+          "changed_lines": 443,
+          "hidden": "39 pass, 8 fail",
+          "combined": "2576 pass, 8 fail, 109 skip, 1 xfail, 31001 deselect",
+          "plan_tasks": 2
+        }
+      },
+      "plan": {
+        "title": "Help pages no longer break a line within a hyphenated word",
+        "tasks": [
+          {
+            "id": "t1",
+            "title": "Fix TextWrapper core wrapping (hyphens, long words, width validation)",
+            "goal": "Update src/click/_textwrap.py so the visible-width TextWrapper never splits a word at a hyphen: configure the wrapper (e.g. break_on_hyphens=False) and/or override the word-splitting/wordsep behavior so chunks are separated at spaces only, keeping hyphenated tokens such as '--max-retry-count' whole whenever they fit. Keep the existing visible-width (ANSI-aware) measurement via term_len and the _truncate_visible helper (used by tests/test_compat.py) intact. Ensure _wrap_chunks/_handle_long_word still make progress for words wider than the available width (no infinite loop, sensible forced break), raise ValueError for width < 1, and handle an indent wider than the width without hanging. This is the core primitive used by wrap_text/HelpFormatter.",
+            "owns": [
+              "src/click/_textwrap.py"
+            ],
+            "do_not_touch": [
+              "tests/**",
+              "src/click/formatting.py",
+              "src/click/_compat.py"
+            ],
+            "depends_on": []
+          },
+          {
+            "id": "t2",
+            "title": "Fix wrap_text and HelpFormatter.write_usage wrapping behavior",
+            "goal": "Update src/click/formatting.py so wrap_text uses the hyphen-safe wrapper from t1 (breaks at spaces only, keeps hyphenated words whole when they fit, rejects width < 1 with ValueError, tolerates indent wider than width, and still produces identical layout for styled ANSI text vs its stripped equivalent). Update HelpFormatter.write_usage so it never breaks a line inside an argument even when the program name/prefix is styled or an argument is wider than the line, while preserving existing indentation, prefix handling (including empty args and the styled-prefix cases) and styling. Keep write_text/write_dl behavior consistent with space-only wrapping and record the change in CHANGES.md.",
+            "owns": [
+              "src/click/formatting.py",
+              "CHANGES.md"
+            ],
+            "do_not_touch": [
+              "tests/**",
+              "src/click/_textwrap.py"
+            ],
+            "depends_on": [
+              "t1"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "missing": []
+}
