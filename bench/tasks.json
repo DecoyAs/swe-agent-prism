@@ -1,0 +1,57 @@
+[
+  {
+    "id": "attrs-1592",
+    "repo": "python-attrs/attrs",
+    "pr": "https://github.com/python-attrs/attrs/pull/1592",
+    "title": "Make on_setattr hooks accept generators",
+    "base_commit": "79fb1645a17118666144ead131a88fdc8d8cd59f",
+    "merge_commit": "4b5b295bb815bf845fa3570bf63781a88212db40",
+    "test_files": [
+      "tests/test_compat.py",
+      "tests/test_setattr.py",
+      "tests/test_make.py",
+      "tests/test_next_gen.py",
+      "tests/test_funcs.py",
+      "tests/test_slots.py"
+    ],
+    "heldout": ["test_setattr_pr.py"],
+    "heldout_source": ["tests/test_setattr.py"],
+    "pytest_args": ["--import-mode=importlib"],
+    "deselect": [],
+    "statement": "Make attrs' on_setattr hooks accept generator functions.\n\nIn attrs, an on_setattr hook can run code before an attribute is set and return the value to store. Users also want to run code after the assignment without writing a separate hook class. Support generator functions as on_setattr hooks, both per-attribute (attr.ib / attrs.field(on_setattr=...)) and class-level (attr.s / attrs.define(on_setattr=...)).\n\nRequired behavior for a generator-function hook, when an attribute is set after __init__:\n- The hook is called with (instance, attribute, value). It runs up to its first yield; the yielded value is the value stored on the instance.\n- After the value is stored, the generator is resumed so code after the yield runs (the post-assignment part). If the generator then stops (StopIteration), the assignment is complete.\n- If the generator yields more than once, close it and raise RuntimeError(\"Generator on_setattr hook yielded more than once.\").\n- If the generator raises before yielding, the attribute is not set and the exception propagates. If it raises after yielding, the attribute already holds the yielded value and the exception propagates.\n- Regular (non-generator) callables keep working exactly as before: they return the value to store.\n- Generator hooks are not called during __init__, same as regular on_setattr hooks.\n- Generator functions are accepted directly as on_setattr hooks; attrs.setters.pipe remains for regular setters (passing a list wraps it in pipe, so generator functions are not supported through pipe).\n- Keep the regular-callable path fast, and update the documentation for attrs.define / attrs.field / attr.ib and attrs.setters.pipe accordingly.",
+    "worker_model": "deepseek-v4.1-flash-free",
+    "escalate_model": "big-pickle",
+    "planner_model": "deepseek-v4.1-flash-free",
+    "rounds": 2,
+    "worker_timeout": 540,
+    "planner_timeout": 300,
+    "test_timeout": 300
+  },
+  {
+    "id": "click-3902",
+    "repo": "pallets/click",
+    "pr": "https://github.com/pallets/click/pull/3902",
+    "title": "Help pages no longer break a line within a hyphenated word",
+    "base_commit": "8abb77a8432e03ed14a95f972b44f905279415a7",
+    "merge_commit": "a46a95c733d0ed72f63cd2915f2bc4a09a7179f9",
+    "test_files": [
+      "tests/test_formatting.py",
+      "tests/test_basic.py",
+      "tests/test_options.py",
+      "tests/test_commands.py",
+      "tests/test_arguments.py"
+    ],
+    "heldout": ["test_formatting_pr.py"],
+    "heldout_source": ["tests/test_formatting.py"],
+    "pytest_args": ["-m", "not stress"],
+    "deselect": ["tests/test_utils/test__expand_args.py::test_expand_args"],
+    "statement": "Help pages no longer break a line within a hyphenated word.\n\nIssue #3362: click.HelpFormatter.write_usage() breaks options at a hyphen when a word lands on the line-break limit. For example, with width=65:\n\n  f = click.HelpFormatter(width=65)\n  f.write_usage(\"program\", \"--enable-verbose-logging --output-file-path --max-retry-count --disable-cache-mode --config-file-location --user-auth-token --auto-update-interval --force-overwrite-existing --network-timeout-seconds --debug-trace-enabled\")\n\ncurrently produces lines such as \"--max-\" / \"retry-count\" instead of keeping \"--max-retry-count\" whole. Help-page text (write_text and write_dl) has the same problem: wrapped lines split hyphenated words.\n\nRequirements:\n- Wrapping for help pages (HelpFormatter.write_usage, write_text, write_dl) and click.formatting.wrap_text breaks lines at spaces only, keeping words containing hyphens whole whenever they fit on a line.\n- write_usage must not break a line inside an argument, including when the program name/prefix is styled and when arguments are wider than the line; preserve existing indentation and styling behavior for cases that already worked.\n- click.formatting.wrap_text must reject width < 1 with ValueError, handle an indent wider than the width without hanging, and produce the same layout for styled (ANSI) text as for its stripped equivalent.\n- Long words (wider than the available width) must still be handled without infinite loops, with sensible behavior.\n- Update the wrapping implementation while keeping the existing help formatting tests passing.",
+    "worker_model": "deepseek-v4.1-flash-free",
+    "escalate_model": "big-pickle",
+    "planner_model": "deepseek-v4.1-flash-free",
+    "rounds": 2,
+    "worker_timeout": 480,
+    "planner_timeout": 300,
+    "test_timeout": 300
+  }
+]
